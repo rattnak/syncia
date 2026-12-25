@@ -1,18 +1,14 @@
 import { NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
+import { apiRoute, requireUser, throwIfDbError } from '@/lib/api/auth'
 
-export async function GET() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
+export const GET = apiRoute(async () => {
+  const { supabase, user } = await requireUser()
   const { data: notifications, error } = await supabase
     .from('notifications')
     .select('*')
     .eq('user_id', user.id)
     .order('created_at', { ascending: false })
     .limit(20)
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  throwIfDbError(error)
   return NextResponse.json({ notifications })
-}
+})

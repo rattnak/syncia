@@ -168,6 +168,7 @@ function makeQueryBuilder(initialRows: Row[]) {
       })
       return builder
     },
+    or(_filter: string) { void _filter; return builder },
     limit(n: number) { rows = rows.slice(0, n); return builder },
     single() { isSingle = true; return builder },
     insert(payload: Row | Row[]) {
@@ -222,5 +223,6 @@ export function createDemoClient() {
     from(table: string) {
       return makeQueryBuilder(getTableRows(table))
     },
+    rpc: async (fn: string) => ({ data: fn === 'get_hearts' ? MOCK_HEARTS : null, error: null }),
   }
 }

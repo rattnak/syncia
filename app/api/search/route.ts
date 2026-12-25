@@ -1,13 +1,12 @@
-import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
+import { NextResponse } from 'next/server'
+import { apiRoute, requireUser } from '@/lib/api/auth'
 
-export async function GET(req: NextRequest) {
-  const q = req.nextUrl.searchParams.get('q')?.trim()
+export const GET = apiRoute(async (req) => {
+  // These characters have a special meaning in Supabase filters.
+  const q = req.nextUrl.searchParams.get('q')?.replace(/[,()"\\%*]/g, ' ').trim()
   if (!q || q.length < 2) return NextResponse.json({ results: [] })
 
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const { supabase, user } = await requireUser()
 
   // Get all projects the user is a member of
   const { data: memberships } = await supabase
@@ -67,4 +66,4 @@ export async function GET(req: NextRequest) {
   ]
 
   return NextResponse.json({ results })
-}
+})

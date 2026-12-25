@@ -1,27 +1,24 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
-import { createClient } from '@/lib/supabase/server'
+import { ApiError, apiRoute, requireUser, throwIfDbError } from '@/lib/api/auth'
 import { createTeamsChannel } from '@/lib/graph/client'
 import { isDemo } from '@/lib/demo'
 
-export async function GET() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
-  const { data: projects } = await supabase
+export const GET = apiRoute(async () => {
+  const { supabase, user } = await requireUser()
+  const { data: projects, error } = await supabase
     .from('project_members')
     .select('role, status, projects(id, name, description, created_at)')
     .eq('user_id', user.id)
     .eq('status', 'active')
-
+  throwIfDbError(error)
   return NextResponse.json({ projects: projects ?? [] })
-}
+})
 
-export async function POST(req: NextRequest) {
+export const POST = apiRoute(async (req) => {
   const { name, description } = await req.json()
-  if (!name) return NextResponse.json({ error: 'Missing name' }, { status: 400 })
+  if (!name) throw new ApiError(400, 'Missing name')
 
   // Demo mode: skip real DB, return an existing mock project so the router can navigate to it
   if (await isDemo()) {
@@ -37,46 +34,30 @@ export async function POST(req: NextRequest) {
     })
   }
 
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
-  const { data: project, error } = await supabase
-    .from('projects')
-    .insert({ name, description: description ?? null, created_by: user.id })
-    .select()
-    .single()
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-
-  await supabase.from('project_members').insert({
-    project_id: project.id,
-    user_id: user.id,
-    role: 'leader',
-    status: 'active',
-    share_with_supervisor: false,
-    supervisor_id: null,
-    joined_at: new Date().toISOString(),
+  const { supabase } = await requireUser()
+  const { data: project, error } = await supabase.rpc('create_project', {
+    p_name: name,
+    p_description: description ?? null,
   })
+  throwIfDbError(error)
 
   // Provision a private Teams channel using the creating user's delegated token.
-  // The delegated token means the user becomes the channel owner automatically —
-  // no application-level permissions (Teams.Create / TeamMember.ReadWrite.All) are needed.
   // Non-blocking: silently skipped if GRAPH_TEAM_ID is not set or the user has no Graph token.
   if (process.env.GRAPH_TEAM_ID) {
     try {
       const session = await getServerSession(authOptions)
       if (session?.accessToken) {
         const channel = await createTeamsChannel(
-          project.name,
-          project.description ?? `Syncia project: ${project.name}`,
+          project!.name,
+          project!.description ?? `Syncia project: ${project!.name}`,
           session.accessToken
         )
         await supabase
           .from('projects')
           .update({ teams_channel_id: channel.id, teams_channel_url: channel.webUrl })
-          .eq('id', project.id)
-        project.teams_channel_id = channel.id
-        project.teams_channel_url = channel.webUrl
+          .eq('id', project!.id)
+        project!.teams_channel_id = channel.id
+        project!.teams_channel_url = channel.webUrl
       }
     } catch (err) {
       console.error('[Teams] Channel provisioning failed (non-fatal):', err)
@@ -84,4 +65,4 @@ export async function POST(req: NextRequest) {
   }
 
   return NextResponse.json({ project })
-}
+})

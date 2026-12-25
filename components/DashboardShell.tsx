@@ -6,6 +6,7 @@ import { signOut } from 'next-auth/react'
 import { useEffect, useRef, useState } from 'react'
 import NotificationBell from '@/components/NotificationBell'
 import SearchBar from '@/components/SearchBar'
+import { createClient } from '@/lib/supabase/client'
 
 // ─── Shared icon size token ───────────────────────────────────────────────────
 // All nav + action icons use h-5 w-5. Buttons use h-9 w-9 (desktop) or
@@ -37,20 +38,6 @@ function HeartBadge() {
 
   const pct = hearts.remaining / hearts.daily_limit
   const color = pct > 0.5 ? 'text-rose-500' : pct > 0.2 ? 'text-orange-500' : 'text-red-600'
-
-  // Calculate next reset (midnight UTC after last_reset)
-  const lastReset = new Date(hearts.last_reset)
-  const nextReset = new Date(lastReset)
-  nextReset.setUTCDate(nextReset.getUTCDate() + 1)
-  nextReset.setUTCHours(0, 0, 0, 0)
-  const msUntil = nextReset.getTime() - Date.now()
-  const hoursUntil = Math.floor(msUntil / 3600000)
-  const minsUntil = Math.floor((msUntil % 3600000) / 60000)
-  const resetLabel = msUntil <= 0
-    ? 'Reset imminent'
-    : hoursUntil > 0
-      ? `Resets in ${hoursUntil}h ${minsUntil}m`
-      : `Resets in ${minsUntil}m`
 
   return (
     <div className="relative" ref={ref}>
@@ -88,7 +75,7 @@ function HeartBadge() {
             </div>
           </div>
 
-          <p className="text-xs text-gray-500">{resetLabel} (midnight UTC)</p>
+          <p className="text-xs text-gray-500">Refills to {hearts.daily_limit} at midnight, Kansas time.</p>
 
           {requested ? (
             <div className="rounded-lg bg-green-50 border border-green-200 px-3 py-2 text-xs text-green-700 font-medium text-center">
@@ -240,13 +227,12 @@ interface DashboardShellProps {
 }
 
 export default function DashboardShell({ email, children, isDemo }: DashboardShellProps) {
-  function handleSignOut() {
+  async function handleSignOut() {
     if (isDemo) {
-      // Clear demo cookie then go to login
-      document.cookie = 'syncia-demo=; path=/; max-age=0'
       window.location.href = '/api/auth/exit-demo'
     } else {
-      signOut({ callbackUrl: '/login' })
+      await createClient().auth.signOut({ scope: 'local' })
+      await signOut({ callbackUrl: '/login' })
     }
   }
 
@@ -269,7 +255,6 @@ export default function DashboardShell({ email, children, isDemo }: DashboardShe
           <a
             href="/api/auth/exit-demo"
             className="underline font-semibold hover:text-amber-900 ml-1"
-            onClick={() => { document.cookie = 'syncia-demo=; path=/; max-age=0' }}
           >
             Sign in with your FHSU account →
           </a>

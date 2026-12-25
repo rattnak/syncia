@@ -1,52 +1,22 @@
-import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
+import { NextResponse } from 'next/server'
+import { ApiError, apiRoute, requireMember, throwIfDbError } from '@/lib/api/auth'
 
-export async function GET(req: NextRequest) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
+export const GET = apiRoute(async (req) => {
   const projectId = req.nextUrl.searchParams.get('projectId')
-  if (!projectId) return NextResponse.json({ error: 'Missing projectId' }, { status: 400 })
-
-  const { data: membership } = await supabase
-    .from('project_members')
-    .select('role')
-    .eq('project_id', projectId)
-    .eq('user_id', user.id)
-    .eq('status', 'active')
-    .single()
-
-  if (!membership) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-
+  const { supabase } = await requireMember(projectId)
   const { data: milestones, error } = await supabase
     .from('milestones')
     .select('*')
-    .eq('project_id', projectId)
+    .eq('project_id', projectId!)
     .order('target_date', { ascending: true })
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  throwIfDbError(error)
   return NextResponse.json({ milestones })
-}
+})
 
-export async function POST(req: NextRequest) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
+export const POST = apiRoute(async (req) => {
   const { projectId, title, description, target_date } = await req.json()
-  if (!projectId || !title) return NextResponse.json({ error: 'Missing required fields' }, { status: 400 })
-
-  const { data: membership } = await supabase
-    .from('project_members')
-    .select('role')
-    .eq('project_id', projectId)
-    .eq('user_id', user.id)
-    .eq('status', 'active')
-    .single()
-
-  if (!membership) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-
+  if (!title) throw new ApiError(400, 'Missing title')
+  const { supabase, user } = await requireMember(projectId)
   const { data: milestone, error } = await supabase
     .from('milestones')
     .insert({
@@ -59,7 +29,6 @@ export async function POST(req: NextRequest) {
     })
     .select()
     .single()
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  throwIfDbError(error)
   return NextResponse.json({ milestone })
-}
+})

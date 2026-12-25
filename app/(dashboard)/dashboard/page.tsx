@@ -67,6 +67,7 @@ export default async function DashboardPage() {
     .select('id, token, project_id')
     .eq('invited_email', user!.email!)
     .eq('status', 'pending')
+    .gt('expires_at', new Date().toISOString())
 
   const inviteProjectIds = rawInvites?.map((i) => i.project_id) ?? []
   const { data: inviteProjects } = inviteProjectIds.length

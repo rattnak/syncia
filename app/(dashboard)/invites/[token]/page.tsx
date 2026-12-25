@@ -1,5 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
-import { notFound, redirect } from 'next/navigation'
+import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import InviteConsentForm from './InviteConsentForm'
 
@@ -15,7 +15,18 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
     .eq('token', token)
     .single()
 
-  if (!invite) notFound()
+  // Invites are visible only to the person they were sent to.
+  if (!invite) {
+    return (
+      <div className="max-w-md mx-auto mt-16 text-center">
+        <h1 className="text-lg font-semibold text-gray-900 mb-2">Invite not found</h1>
+        <p className="text-gray-500 text-sm mb-4">
+          You are signed in as <strong>{user.email}</strong>. If the invite was sent to a different address, sign in with that account.
+        </p>
+        <Link href="/dashboard" className="text-sm text-blue-600 hover:underline">Back to dashboard</Link>
+      </div>
+    )
+  }
 
   if (invite.invited_email !== user.email) {
     return (
