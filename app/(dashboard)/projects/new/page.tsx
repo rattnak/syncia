@@ -1,86 +1,46 @@
 'use client'
 
-import { useState } from 'react'
-import { useRouter } from 'next/navigation'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import { useState, type FormEvent } from 'react'
+import { Button, buttonClass } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Field, Input, Textarea } from '@/components/ui/field'
+import { useToast } from '@/components/ui/toast'
+import { api } from '@/lib/fetcher'
 
 export default function NewProjectPage() {
   const router = useRouter()
+  const toast = useToast()
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [saving, setSaving] = useState(false)
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function submit(e: FormEvent) {
     e.preventDefault()
-    setError('')
-    setLoading(true)
-
+    setSaving(true)
     try {
-      const res = await fetch('/api/projects', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, description: description || null }),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error ?? 'Failed to create project.')
-      router.push(`/projects/${data.project.id}`)
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to create project.')
-      setLoading(false)
+      const { project } = await api<{ project: { id: string } }>('POST', '/api/projects', { name: name.trim(), description: description.trim() || null })
+      router.push(`/projects/${project.id}`)
+    } catch (err) {
+      toast.error(err)
+      setSaving(false)
     }
   }
 
   return (
-    <div className="max-w-lg">
-      <div className="mb-6">
-        <Link href="/dashboard" className="text-sm text-gray-500 hover:text-gray-700">
-          ← Back to dashboard
-        </Link>
-        <h1 className="text-2xl font-bold text-gray-900 mt-2">New project</h1>
-      </div>
-
-      <form onSubmit={handleSubmit} className="bg-white rounded-xl border border-gray-200 p-6 flex flex-col gap-4">
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="name" className="text-sm font-medium text-gray-700">
-            Project name <span className="text-red-500">*</span>
-          </label>
-          <input
-            id="name"
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            required
-            maxLength={80}
-            placeholder="e.g. TILT Website Redesign"
-            className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="description" className="text-sm font-medium text-gray-700">
-            Description <span className="text-gray-400">(optional)</span>
-          </label>
-          <textarea
-            id="description"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            rows={3}
-            placeholder="What is this project about?"
-            className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
-          />
-        </div>
-
-        {error && <p className="text-sm text-red-500">{error}</p>}
-
-        <button
-          type="submit"
-          disabled={loading}
-          className="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-medium py-2.5 px-4 rounded-lg transition text-sm"
-        >
-          {loading ? 'Creating…' : 'Create project'}
-        </button>
-      </form>
+    <div className="mx-auto max-w-lg">
+      <h1 className="mb-5 text-2xl font-semibold tracking-tight">New project</h1>
+      <Card>
+        <form onSubmit={submit} className="space-y-4 p-5">
+          <Field label="Name"><Input autoFocus required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="TILT Website Redesign" /></Field>
+          <Field label="Description (optional)"><Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What is this project about?" /></Field>
+          <div className="flex justify-end gap-2">
+            <Link href="/dashboard" className={buttonClass('ghost')}>Cancel</Link>
+            <Button type="submit" loading={saving} disabled={!name.trim()}>Create project</Button>
+          </div>
+        </form>
+      </Card>
     </div>
   )
 }

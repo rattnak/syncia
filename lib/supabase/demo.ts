@@ -4,6 +4,8 @@
  * Used when isDemo() is true; see lib/demo.ts.
  */
 
+import { addDays, campusToday } from '@/lib/format'
+
 const MOCK_USER = {
   id: 'demo-user-001',
   email: 'c_mong@fhsu.edu',
@@ -18,7 +20,7 @@ const MOCK_PROFILES = [
 ]
 
 const MOCK_PROJECTS = [
-  { id: 'proj-001', name: 'TILT Website Redesign',  description: 'Modernising the TILT public website and internal portal.',          created_by: 'demo-user-001', created_at: '2026-04-01T10:00:00Z', teams_channel_id: null, teams_channel_url: null },
+  { id: 'proj-001', name: 'TILT Website Redesign',  description: 'Modernising the TILT public website and internal portal.',          created_by: 'demo-user-001', created_at: '2026-04-01T10:00:00Z', teams_channel_id: null, teams_channel_url: 'https://teams.microsoft.com/' },
   { id: 'proj-002', name: 'AI Learning Modules',    description: 'Developing AI-assisted learning content for faculty training.',      created_by: 'demo-user-002', created_at: '2026-04-15T09:00:00Z', teams_channel_id: null, teams_channel_url: null },
   { id: 'proj-003', name: 'Syncia Internal Pilot',  description: 'Internal pilot and testing of the Syncia platform.',                created_by: 'demo-user-001', created_at: '2026-05-01T08:00:00Z', teams_channel_id: null, teams_channel_url: null },
 ]
@@ -62,11 +64,11 @@ const MOCK_INVITES: Array<Record<string, unknown>> = [
 
 const MOCK_HEARTS = { id: 'h-001', user_id: 'demo-user-001', remaining: 8, daily_limit: 20, last_reset: new Date().toISOString() }
 
-const today = new Date().toISOString().slice(0, 10)
-const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10)
-const in2days = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10)
-const in5days = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10)
-const in10days = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10)
+const today = campusToday()
+const yesterday = addDays(today, -1)
+const in2days = addDays(today, 2)
+const in5days = addDays(today, 5)
+const in10days = addDays(today, 10)
 
 const MOCK_MILESTONES = [
   { id: 'ms-001', project_id: 'proj-001', title: 'Homepage launch', description: 'Ship the redesigned homepage', target_date: in10days, status: 'in_progress', created_by: 'demo-user-001', created_at: '2026-05-01T08:00:00Z', updated_at: '2026-05-01T08:00:00Z' },
@@ -93,9 +95,9 @@ const MOCK_SUBTASKS = [
 ]
 
 const MOCK_NOTIFICATIONS: Row[] = [
-  { id: 'notif-001', user_id: 'demo-user-001', type: 'task_assigned', payload: { task_title: 'Finalize hero section design', project_id: 'proj-001' }, is_read: false, created_at: new Date(Date.now() - 3600000).toISOString() },
-  { id: 'notif-002', user_id: 'demo-user-001', type: 'milestone_due',  payload: { milestone_title: 'Module 1 release', project_id: 'proj-002' },         is_read: false, created_at: new Date(Date.now() - 7200000).toISOString() },
-  { id: 'notif-003', user_id: 'demo-user-001', type: 'task_overdue',   payload: { task_title: 'Write homepage copy', project_id: 'proj-001' },            is_read: true,  created_at: new Date(Date.now() - 86400000).toISOString() },
+  { id: 'notif-001', user_id: 'demo-user-001', type: 'task_assigned', payload: { taskId: 'task-001', taskTitle: 'Finalize hero section design', projectId: 'proj-001' }, is_read: false, created_at: new Date(Date.now() - 3600000).toISOString() },
+  { id: 'notif-002', user_id: 'demo-user-001', type: 'milestone_due',  payload: { milestoneTitle: 'Module 1 release', projectId: 'proj-002' },         is_read: false, created_at: new Date(Date.now() - 7200000).toISOString() },
+  { id: 'notif-003', user_id: 'demo-user-001', type: 'task_overdue',   payload: { taskId: 'task-002', taskTitle: 'Write homepage copy', projectId: 'proj-001' },            is_read: true,  created_at: new Date(Date.now() - 86400000).toISOString() },
 ]
 
 const MOCK_TASK_COMMENTS: Row[] = []
@@ -108,6 +110,7 @@ type Row = Record<string, unknown>
 function makeQueryBuilder(initialRows: Row[]) {
   let rows = [...initialRows]
   let isSingle = false
+  let patch: Row = {}
 
   const builder = {
     select(_cols?: string) { void _cols; return builder },
@@ -176,12 +179,14 @@ function makeQueryBuilder(initialRows: Row[]) {
       rows = items.map(item => ({ id: `new-${Date.now()}`, created_at: new Date().toISOString(), ...item }))
       return builder
     },
-    update(_payload: Row) { void _payload; return builder },
+    // Nothing is stored, but the caller gets its edited row back.
+    update(payload: Row) { patch = payload; return builder },
     upsert(_payload: Row | Row[], _opts?: unknown) { void _payload; void _opts; return builder },
     delete() { return builder },
     // Resolve — always returns { data, error }
     then(resolve: (v: { data: Row | Row[] | null; error: null }) => unknown) {
-      const data = isSingle ? (rows[0] ?? null) : rows
+      const result = rows.map((r) => ({ ...r, ...patch }))
+      const data = isSingle ? (result[0] ?? null) : result
       return Promise.resolve(resolve({ data, error: null }))
     },
   }

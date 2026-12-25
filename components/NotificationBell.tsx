@@ -1,160 +1,105 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { Bell, CalendarClock, ClipboardList, Clock, Flag, Mail, type LucideIcon } from 'lucide-react'
 import { useRouter } from 'next/navigation'
+import { useCallback, useEffect, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { EmptyState } from '@/components/ui/card'
+import { TimeAgo } from '@/components/ui/time-ago'
+import { useToast } from '@/components/ui/toast'
+import { api } from '@/lib/fetcher'
+import { useDismiss } from '@/lib/use-dismiss'
+import { cn } from '@/lib/utils'
 
-interface Notification {
-  id: string
-  type: string
-  payload: Record<string, unknown>
-  is_read: boolean
-  created_at: string
+type Payload = Partial<Record<'taskId' | 'taskTitle' | 'milestoneTitle' | 'projectId' | 'projectName' | 'token', string>>
+interface Notification { id: string; type: string; payload: Payload; is_read: boolean; created_at: string }
+
+const TYPES: Record<string, { icon: LucideIcon; text: (p: Payload) => string }> = {
+  task_assigned: { icon: ClipboardList, text: (p) => `You were assigned "${p.taskTitle}"` },
+  task_overdue: { icon: CalendarClock, text: (p) => `"${p.taskTitle}" is overdue` },
+  milestone_due: { icon: Flag, text: (p) => `"${p.milestoneTitle}" is due soon` },
+  project_stale: { icon: Clock, text: (p) => `No activity in ${p.projectName} for 5 days` },
+  invite_received: { icon: Mail, text: (p) => `You were invited to ${p.projectName}` },
 }
 
-const TYPE_ICON: Record<string, string> = {
-  task_assigned: '📋',
-  task_overdue: '🔴',
-  milestone_due: '🏁',
-  project_stale: '💤',
-  invite_received: '✉️',
-}
-
-const TYPE_LABEL: Record<string, (p: Record<string, unknown>) => string> = {
-  task_assigned: (p) => `Assigned to task: ${p.taskTitle}`,
-  task_overdue: (p) => `Overdue: ${p.taskTitle}`,
-  milestone_due: (p) => `Milestone due soon: ${p.milestoneTitle}`,
-  project_stale: (p) => `No activity in ${p.projectName} for 5 days`,
-  invite_received: (p) => `Invited to join ${p.projectName}`,
-}
-
-function relativeTime(iso: string) {
-  const diff = Date.now() - new Date(iso).getTime()
-  const mins = Math.floor(diff / 60000)
-  if (mins < 1) return 'just now'
-  if (mins < 60) return `${mins}m ago`
-  const hrs = Math.floor(mins / 60)
-  if (hrs < 24) return `${hrs}h ago`
-  return `${Math.floor(hrs / 24)}d ago`
+function linkFor({ type, payload }: Notification) {
+  if (type === 'invite_received') return `/invites/${payload.token}`
+  return `/projects/${payload.projectId}${payload.taskId ? `?task=${payload.taskId}` : ''}`
 }
 
 export default function NotificationBell() {
-  const [notifications, setNotifications] = useState<Notification[]>([])
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
   const router = useRouter()
+  const toast = useToast()
+  const [items, setItems] = useState<Notification[]>([])
+  const [open, setOpen] = useState(false)
+  const ref = useDismiss<HTMLDivElement>(open, () => setOpen(false))
+  const unread = items.filter((n) => !n.is_read).length
 
-  async function fetchNotifications() {
-    try {
-      const res = await fetch('/api/notifications')
-      if (res.ok) {
-        const data = await res.json()
-        setNotifications(data.notifications ?? [])
-      }
-    } catch {
-      // silently ignore; bell is non-critical
-    }
-  }
-
-  useEffect(() => {
-    fetchNotifications()
-    const interval = setInterval(fetchNotifications, 60_000)
-    return () => clearInterval(interval)
+  const load = useCallback(() => {
+    if (document.hidden) return
+    // A missed refresh is not worth a message; the next one is a minute away.
+    api<{ notifications: Notification[] }>('GET', '/api/notifications').then((d) => setItems(d.notifications)).catch(() => {})
   }, [])
 
-  // Close dropdown on outside click
   useEffect(() => {
-    function handler(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
-  }, [])
+    load()
+    const timer = setInterval(load, 60_000)
+    document.addEventListener('visibilitychange', load)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', load) }
+  }, [load])
 
-  async function markRead(id: string) {
-    await fetch(`/api/notifications/${id}`, { method: 'PATCH' })
-    setNotifications((prev) => prev.map((n) => n.id === id ? { ...n, is_read: true } : n))
-  }
-
-  async function markAllRead() {
-    await fetch('/api/notifications/read-all', { method: 'POST' })
-    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })))
-  }
-
-  function handleClick(n: Notification) {
-    markRead(n.id)
+  function openItem(n: Notification) {
     setOpen(false)
-    const p = n.payload
-    if (n.type === 'task_assigned' || n.type === 'task_overdue') {
-      router.push(`/projects/${p.projectId}`)
-    } else if (n.type === 'milestone_due') {
-      router.push(`/projects/${p.projectId}`)
-    } else if (n.type === 'project_stale') {
-      router.push(`/projects/${p.projectId}`)
-    } else if (n.type === 'invite_received') {
-      router.push(`/invites/${p.token}`)
+    if (!n.is_read) {
+      setItems((all) => all.map((i) => (i.id === n.id ? { ...i, is_read: true } : i)))
+      api('PATCH', `/api/notifications/${n.id}`).catch(() => load())
     }
+    router.push(linkFor(n))
   }
 
-  const unread = notifications.filter((n) => !n.is_read).length
+  async function readAll() {
+    try {
+      await api('POST', '/api/notifications/read-all')
+      setItems((all) => all.map((n) => ({ ...n, is_read: true })))
+    } catch (err) {
+      toast.error(err)
+    }
+  }
 
   return (
-    <div ref={ref} className="relative">
-      <button
-        onClick={() => setOpen((v) => !v)}
-        className="relative flex items-center justify-center rounded-lg px-2 py-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 transition-colors"
-        aria-label="Notifications"
-      >
-        <svg className="h-5 w-5 shrink-0" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9" />
-          <path d="M13.73 21a2 2 0 01-3.46 0" />
-        </svg>
-        {unread > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 h-4 w-4 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center leading-none">
-            {unread > 9 ? '9+' : unread}
-          </span>
-        )}
+    <div ref={ref} className="sm:relative">
+      <button type="button" aria-expanded={open} aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'} onClick={() => setOpen((v) => !v)} className="relative flex h-9 w-9 items-center justify-center rounded-lg text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900">
+        <Bell className="h-[18px] w-[18px]" aria-hidden />
+        {unread > 0 && <span aria-hidden className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold text-white">{unread > 9 ? '9+' : unread}</span>}
       </button>
 
       {open && (
-        <div className="absolute right-0 top-10 w-80 bg-white rounded-xl shadow-lg border border-gray-200 z-50 overflow-hidden">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
-            <span className="text-sm font-semibold text-gray-800">Notifications</span>
-            {unread > 0 && (
-              <button
-                onClick={markAllRead}
-                className="text-xs text-blue-600 hover:text-blue-700 font-medium"
-              >
-                Mark all read
-              </button>
-            )}
+        <div className="fade-in absolute inset-x-4 top-full z-50 mt-2 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-lg sm:left-auto sm:right-0 sm:w-80">
+          <div className="flex h-12 items-center justify-between border-b border-gray-100 pl-4 pr-2">
+            <span className="text-sm font-semibold text-gray-900">Notifications</span>
+            {unread > 0 && <Button variant="ghost" size="sm" onClick={readAll}>Mark all read</Button>}
           </div>
-
-          <div className="max-h-80 overflow-y-auto divide-y divide-gray-50">
-            {notifications.length === 0 ? (
-              <div className="py-8 text-center">
-                <p className="text-sm text-gray-400">No notifications yet.</p>
-              </div>
-            ) : (
-              notifications.map((n) => (
-                <button
-                  key={n.id}
-                  onClick={() => handleClick(n)}
-                  className={`w-full text-left flex items-start gap-3 px-4 py-3 hover:bg-gray-50 transition ${n.is_read ? '' : 'bg-blue-50/40'}`}
-                >
-                  <span className="text-base shrink-0 mt-0.5">{TYPE_ICON[n.type] ?? '🔔'}</span>
-                  <div className="flex-1 min-w-0">
-                    <p className={`text-sm leading-snug ${n.is_read ? 'text-gray-600' : 'text-gray-900 font-medium'}`}>
-                      {TYPE_LABEL[n.type]?.(n.payload) ?? n.type}
-                    </p>
-                    <p className="text-xs text-gray-400 mt-0.5">{relativeTime(n.created_at)}</p>
-                  </div>
-                  {!n.is_read && (
-                    <span className="h-2 w-2 rounded-full bg-blue-500 shrink-0 mt-1.5" />
-                  )}
-                </button>
-              ))
-            )}
-          </div>
+          {items.length === 0 ? (
+            <EmptyState title="You're all caught up" />
+          ) : (
+            <ul className="max-h-96 divide-y divide-gray-100 overflow-y-auto">
+              {items.map((n) => {
+                const Icon = TYPES[n.type]?.icon ?? Bell
+                return (
+                  <li key={n.id}>
+                    <button type="button" onClick={() => openItem(n)} className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-gray-50">
+                      <Icon className="mt-0.5 h-4 w-4 shrink-0 text-gray-500" aria-hidden />
+                      <span className="min-w-0 flex-1">
+                        <span className={cn('block text-[13px] leading-snug', n.is_read ? 'text-gray-600' : 'font-medium text-gray-900')}>{TYPES[n.type]?.text(n.payload) ?? 'Something changed'}</span>
+                        <span className="text-xs text-gray-500"><TimeAgo iso={n.created_at} /></span>
+                      </span>
+                      {!n.is_read && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-blue-600"><span className="sr-only">Unread</span></span>}
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
         </div>
       )}
     </div>

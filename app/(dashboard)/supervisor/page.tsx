@@ -1,187 +1,94 @@
-import { createClient } from '@/lib/supabase/server'
+import { Lock, Users } from 'lucide-react'
 import { redirect } from 'next/navigation'
-import SupervisorAIQuery from '@/components/SupervisorAIQuery'
+import AskAI from '@/components/AskAI'
+import { Avatar } from '@/components/ui/avatar'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardHeader } from '@/components/ui/card'
+import { Message } from '@/components/ui/message'
+import { TimeAgo } from '@/components/ui/time-ago'
+import { LOG_STATUS } from '@/lib/status'
+import { createClient } from '@/lib/supabase/server'
 
 export default async function SupervisorPage() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
 
-  // Verify this user is a supervisor or admin
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('role, full_name, email')
-    .eq('id', user.id)
-    .single()
-
-  if (!profile || (profile.role !== 'supervisor' && profile.role !== 'admin')) {
+  const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).single()
+  if (profile?.role !== 'supervisor' && profile?.role !== 'admin') {
     return (
-      <div className="max-w-xl mx-auto mt-12 text-center">
-        <h1 className="text-lg font-semibold text-gray-900 mb-2">Access restricted</h1>
-        <p className="text-gray-500 text-sm">
-          This dashboard is only accessible to supervisors and admins.
-          If you should have access, ask an admin to update your role.
-        </p>
-      </div>
+      <Message icon={<Lock className="h-5 w-5" />} title="This page is for supervisors">
+        If you supervise a team, ask an admin to change your role.
+      </Message>
     )
   }
 
-  // Fetch all members who have opted to share with this supervisor
-  const { data: sharedMemberships } = await supabase
+  const { data: shared } = await supabase
     .from('project_members')
-    .select('user_id, project_id, role')
+    .select('user_id, project_id')
     .eq('supervisor_id', user.id)
     .eq('share_with_supervisor', true)
     .eq('status', 'active')
-
-  if (!sharedMemberships?.length) {
+  if (!shared?.length) {
     return (
-      <div className="max-w-xl mx-auto mt-12 text-center">
-        <h1 className="text-xl font-bold text-gray-900 mb-2">Supervisor Dashboard</h1>
-        <p className="text-gray-500 text-sm">
-          No team members have opted to share their progress with you yet.
-          Members can enable supervisor sharing from the project settings panel.
-        </p>
-      </div>
+      <Message icon={<Users className="h-5 w-5" />} title="No one is sharing with you yet">
+        Team members choose this themselves, in the Team tab of their project.
+      </Message>
     )
   }
 
-  const memberUserIds = Array.from(new Set(sharedMemberships.map((m) => m.user_id)))
-  const projectIds = Array.from(new Set(sharedMemberships.map((m) => m.project_id)))
-
-  // Fetch profiles for those members
-  const { data: memberProfiles } = await supabase
-    .from('profiles')
-    .select('id, full_name, email')
-    .in('id', memberUserIds)
-
-  // Fetch projects
-  const { data: projectRows } = await supabase
-    .from('projects')
-    .select('id, name')
-    .in('id', projectIds)
-
-  // Fetch progress logs; filter client-side to shared (user, project) pairs
-  // (Supabase doesn't support tuple IN natively)
-  const { data: rawLogs } = await supabase
-    .from('progress_logs')
-    .select('id, title, description, status, created_at, user_id, project_id')
-    .in('user_id', memberUserIds)
-    .in('project_id', projectIds)
-    .order('created_at', { ascending: false })
-    .limit(200)
-
-  // Filter to only the shared (user, project) pairs
-  const sharedPairSet = new Set(sharedMemberships.map((m) => `${m.user_id}:${m.project_id}`))
-  const logs = (rawLogs ?? []).filter((l) => sharedPairSet.has(`${l.user_id}:${l.project_id}`))
-
-  type ProfileRow = { id: string; full_name: string | null; email: string }
-  type LogRow = { id: string; title: string; description: string | null; status: string; created_at: string; user_id: string; project_id: string }
-  type ProjectRow = { id: string; name: string }
-
-  // Group by member
-  const memberGroups: Record<string, {
-    profile: ProfileRow | null
-    projects: ProjectRow[]
-    logs: LogRow[]
-  }> = {}
-
-  for (const uid of memberUserIds) {
-    const memberProjectIds = sharedMemberships
-      .filter((m) => m.user_id === uid)
-      .map((m) => m.project_id)
-
-    memberGroups[uid] = {
-      profile: (memberProfiles as ProfileRow[] | null)?.find((p) => p.id === uid) ?? null,
-      projects: ((projectRows ?? []) as ProjectRow[]).filter((p) => memberProjectIds.includes(p.id)),
-      logs: (logs as LogRow[]).filter((l) => l.user_id === uid),
-    }
-  }
-
-  const STATUS_COLORS: Record<string, string> = {
-    not_started: 'bg-gray-100 text-gray-600',
-    in_progress: 'bg-blue-100 text-blue-700',
-    done: 'bg-green-100 text-green-700',
-  }
-  const STATUS_LABELS: Record<string, string> = {
-    not_started: 'Not Started',
-    in_progress: 'In Progress',
-    done: 'Done',
-  }
+  const userIds = Array.from(new Set(shared.map((m) => m.user_id)))
+  const projectIds = Array.from(new Set(shared.map((m) => m.project_id)))
+  const [people, projects, logRows] = await Promise.all([
+    supabase.from('profiles').select('id, full_name, email').in('id', userIds),
+    supabase.from('projects').select('id, name').in('id', projectIds),
+    supabase.from('progress_logs').select('id, title, description, status, created_at, user_id, project_id').in('user_id', userIds).in('project_id', projectIds).order('created_at', { ascending: false }).limit(200),
+  ])
+  // Someone may share one project and not another, so check each pair.
+  const pairs = new Set(shared.map((m) => `${m.user_id}:${m.project_id}`))
+  const logs = (logRows.data ?? []).filter((l) => pairs.has(`${l.user_id}:${l.project_id}`))
+  const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? 'Project'
+  const members = (people.data ?? []).map((p) => ({ id: p.id, name: p.full_name ?? p.email, email: p.email }))
 
   return (
     <div>
-      <div className="mb-8">
-        <h1 className="text-2xl font-bold text-gray-900">Supervisor Dashboard</h1>
-        <p className="text-gray-500 text-sm mt-1">
-          Read-only view of progress logs from members who have opted to share with you.
-        </p>
-      </div>
+      <h1 className="text-2xl font-semibold tracking-tight">Supervisor</h1>
+      <p className="mb-6 mt-1 text-sm text-gray-600">Progress updates from people who chose to share them with you.</p>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 flex flex-col gap-6">
-          {Object.entries(memberGroups).map(([uid, group]) => {
-            const name = group.profile?.full_name ?? group.profile?.email ?? uid
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="space-y-5">
+          {members.map((person) => {
+            const theirs = logs.filter((l) => l.user_id === person.id)
             return (
-              <div key={uid} className="bg-white rounded-xl border border-gray-200 p-5">
-                <div className="flex items-center justify-between mb-1">
-                  <h2 className="font-semibold text-gray-900">{name}</h2>
-                  {group.profile?.email && (
-                    <span className="text-xs text-gray-400">{group.profile.email}</span>
-                  )}
-                </div>
-                <div className="flex gap-1 flex-wrap mb-4">
-                  {group.projects.map((p) => (
-                    <span key={p.id} className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">
-                      {p.name}
-                    </span>
-                  ))}
-                </div>
-
-                {group.logs.length === 0 ? (
-                  <p className="text-sm text-gray-400">No progress logs yet.</p>
-                ) : (
-                  <div className="flex flex-col gap-2">
-                    {group.logs.map((log) => {
-                      const project = projectRows?.find((p) => p.id === log.project_id)
-                      return (
-                        <div key={log.id} className="flex items-start gap-3 py-2 border-t border-gray-50">
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-sm font-medium text-gray-900">{log.title}</span>
-                              <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${STATUS_COLORS[log.status] ?? 'bg-gray-100 text-gray-600'}`}>
-                                {STATUS_LABELS[log.status] ?? log.status}
-                              </span>
-                            </div>
-                            {log.description && (
-                              <p className="text-xs text-gray-500 mt-0.5">{log.description}</p>
-                            )}
-                            <div className="flex items-center gap-2 mt-1">
-                              {project && (
-                                <span className="text-xs text-blue-600">{project.name}</span>
-                              )}
-                              <span className="text-xs text-gray-400">
-                                {new Date(log.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      )
-                    })}
+              <Card key={person.id}>
+                <div className="flex items-center gap-3 px-4 py-4 sm:px-5">
+                  <Avatar name={person.name} className="h-9 w-9 text-xs" />
+                  <div className="min-w-0">
+                    <h2 className="truncate text-[15px] font-semibold text-gray-900">{person.name}</h2>
+                    <p className="truncate text-xs text-gray-600">{shared.filter((m) => m.user_id === person.id).map((m) => projectName(m.project_id)).join(', ')}</p>
                   </div>
-                )}
-              </div>
+                </div>
+                <ul className="divide-y divide-gray-100 border-t border-gray-100">
+                  {theirs.length === 0 && <li className="px-4 py-4 text-sm text-gray-600 sm:px-5">No updates yet.</li>}
+                  {theirs.map((log) => (
+                    <li key={log.id} className="px-4 py-3.5 sm:px-5">
+                      <div className="flex items-start justify-between gap-3">
+                        <p className="text-sm font-medium text-gray-900">{log.title}</p>
+                        <Badge tone={LOG_STATUS[log.status].tone}>{LOG_STATUS[log.status].label}</Badge>
+                      </div>
+                      {log.description && <p className="mt-0.5 text-sm text-gray-700">{log.description}</p>}
+                      <p className="mt-1 text-xs text-gray-600">{projectName(log.project_id)} · <TimeAgo iso={log.created_at} /></p>
+                    </li>
+                  ))}
+                </ul>
+              </Card>
             )
           })}
         </div>
-
-        {/* AI Query sidebar */}
-        <div>
-          <SupervisorAIQuery members={Object.entries(memberGroups).map(([uid, g]) => ({
-            user_id: uid,
-            name: g.profile?.full_name ?? g.profile?.email ?? uid,
-          }))} />
-        </div>
+        <Card>
+          <CardHeader title="Ask AI" description="Answers use only the updates shared with you." />
+          <div className="px-4 pb-5 sm:px-5"><AskAI members={members} /></div>
+        </Card>
       </div>
     </div>
   )

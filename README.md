@@ -1,6 +1,6 @@
 # Syncia
 
-A project coordination platform for FHSU student teams — built with Next.js 15, Supabase, and Microsoft Graph.
+A project coordination platform for FHSU student teams — built with Next.js, Supabase and Microsoft 365.
 
 ## What Syncia Does
 
@@ -11,20 +11,19 @@ Syncia gives student project teams a single place to coordinate work from start 
 - **Milestone → Task → Subtask hierarchy** — structured work tracking with assignees, due dates, priorities, and completion rollup
 - **Progress logs** — freeform status updates per member, filterable by status
 - **Focus mode** — members mark which projects they are actively working on; team sees live availability
-- **Microsoft Graph integration**
-  - Outlook Calendar: view today's meetings matched to your projects
-  - Teams: auto-create a private Teams channel per project, invite members, book meetings
-  - Meeting scheduler: find mutual availability across all members and book directly from the app
+- **Works with Microsoft 365** — chat stays in Teams and scheduling stays in Outlook:
+  - "Open in Teams" goes to the project's channel (a leader pastes the link in project settings)
+  - "Schedule" opens a new Teams meeting with the project's members already invited
+  - Upcoming Outlook meetings are shown in the briefing, matched to projects (read only)
 - **In-app notifications** — task assignments, overdue alerts, milestone due-date warnings, stale project nudges, invite receipts; daily cron at 8am UTC
 - **AI assistant** — project-aware chat powered by Claude (all members); reads milestones, tasks, and progress logs; preset quick-actions for common queries; 20-query daily limit (hearts) per user
 - **Supervisor dashboard** — supervisors see progress logs for students who opt in; AI query over shared data
-- **Daily briefing** — personal view of tasks due this week (grouped by urgency), per-project health snapshots, active logs across all projects, and today's calendar
+- **Daily briefing** — personal view of tasks due this week (grouped by urgency), per-project health snapshots, active logs across all projects, and upcoming meetings
 - **Task comments** — threaded comments on any task; visible to all project members; author can delete their own
-- **Activity feed** — per-project timeline of every create/update/complete/comment event, shown in the project sidebar
+- **Activity feed** — per-project timeline of every create/update/complete/comment event, shown in the project's Updates tab
 - **Global search** — header search bar across all projects, milestones, and tasks the user can access
-- **Task filtering** — filter MilestoneBoard by assignee, priority, and status with a single-click clear
-- **Teams channel feed** — reads recent Microsoft Teams messages from the project's linked channel
-- **Project settings** — dedicated settings page: rename, update description, leave project, and (leaders) delete project with confirmation
+- **Task filtering** — filter tasks by assignee, priority, and status with a single-click clear
+- **Project settings** — dedicated settings page: rename, update description, set the Teams link, leave project, and (leaders) delete project with confirmation
 
 ---
 
@@ -246,15 +245,15 @@ erDiagram
 | `project_members` | Many-to-many between profiles and projects | Unique `(project_id, user_id)`; `share_with_supervisor` + `supervisor_id` control visibility |
 | `invites` | Email-based invite flow | Expires 7 days after creation; reuses existing pending token for same email+project |
 | `milestones` | Deadline groupings for tasks | `target_date` drives overdue/due-soon notifications |
-| `tasks` | Owned, dated work items | `milestone_id` nullable — tasks without a milestone appear in "Unassigned" group |
-| `subtasks` | Checklist items under a task | Completion % displayed on both task and milestone |
+| `tasks` | Owned, dated work items | `milestone_id` nullable — tasks without a milestone appear under "No milestone" |
+| `subtasks` | Checklist items under a task | Steps done are shown on the task |
 | `progress_logs` | Freeform status updates | Visible to supervisors when `share_with_supervisor = true` |
 | `availability` | Focus-mode state | Unique `(user_id, project_id)`; upserted on toggle |
 | `notifications` | In-app alert center | Inserted via service role only; deduplicated within 24h per type+user+payload |
-| `hearts` | AI query daily rate limit | Auto-created on profile insert; reset nightly by cron |
+| `hearts` | AI query daily rate limit | Auto-created on profile insert; refilled on first use each day |
 | `ai_audit_log` | Immutable query history | Append-only; no `UPDATE`/`DELETE` policies |
 | `task_comments` | Threaded discussion on tasks | Author can delete own comment; all project members can read/post |
-| `activity_feed` | Append-only project event log | Written via service role; powers the Activity sidebar on project pages |
+| `activity_feed` | Append-only project event log | Written via service role; powers Recent activity in the Updates tab |
 
 ---
 
@@ -262,12 +261,12 @@ erDiagram
 
 | Layer | Technology |
 |---|---|
-| Framework | Next.js 15 (App Router) |
-| Auth | NextAuth.js + Azure AD (MSAL) |
+| Framework | Next.js 14 (App Router) |
+| Auth | NextAuth.js + Azure AD, bridged to Supabase Auth |
 | Database | Supabase (Postgres + RLS) |
 | Graph API | Microsoft Graph v1.0 (delegated tokens) |
 | AI | Anthropic Claude (Sonnet 4.6) |
-| Styling | Tailwind CSS + shadcn/ui |
+| Styling | Tailwind CSS |
 | Deployment | Vercel (with cron jobs) |
 
 ---
@@ -278,10 +277,7 @@ erDiagram
 
 - Node.js 18+
 - A Supabase project
-- An Azure AD app registration with the following **delegated** permissions (admin-consented):
-  - `Calendars.Read`, `Calendars.ReadWrite`
-  - `Channel.ReadBasic.All`, `Channel.Create`
-  - `ChannelMember.ReadWrite.All`, `ChannelMessage.Read.All`
+- An Azure AD app registration with the **delegated** permission `Calendars.Read`, plus the basic sign-in ones (`openid`, `profile`, `email`, `offline_access`)
 
 ### Environment variables
 
@@ -290,9 +286,6 @@ erDiagram
 AZURE_AD_CLIENT_ID=
 AZURE_AD_CLIENT_SECRET=
 AZURE_AD_TENANT_ID=
-
-# Microsoft Teams — object ID of the FHSU-wide Team
-GRAPH_TEAM_ID=
 
 # Supabase
 NEXT_PUBLIC_SUPABASE_URL=
@@ -348,10 +341,13 @@ To make someone a supervisor, set `role` to `supervisor` on their row in `profil
 ### Testing
 
 ```bash
+npm run lint && npm run typecheck
 npm test                 # unit tests, and access rules in an in-memory Postgres
+npm run build
+npm run test:e2e         # walks through demo mode in Chrome, at desktop and phone size
 ```
 
-The full pilot flow runs against the app and a local Supabase (needs Docker). `npm run test:flow` refuses to run against anything but localhost.
+`npm run test:flow` covers the whole pilot flow with four users, from creating a project to deleting it. It runs against the app and a local Supabase (`supabase start`, needs Docker), and refuses to run against anything but localhost. Build the app with the local Supabase address and keys first, because `NEXT_PUBLIC_*` values are fixed at build time.
 
 ---
 
@@ -359,9 +355,9 @@ The full pilot flow runs against the app and a local Supabase (needs Docker). `n
 
 Sign-in uses Azure AD via NextAuth. During sign-in, `lib/auth.ts` also exchanges Microsoft's ID token for a Supabase session, which decides what data the user can see. `middleware.ts` keeps that session fresh and requires both.
 
- The JWT callback stores the Graph `access_token` and `refresh_token`. When the access token is within 60 seconds of expiry, it is silently refreshed against the Azure AD `/oauth2/v2.0/token` endpoint — no re-login required.
+The JWT callback stores the Graph `access_token` and `refresh_token`. When the access token is within 60 seconds of expiry, it is silently refreshed against the Azure AD `/oauth2/v2.0/token` endpoint — no re-login required. The token stays in an encrypted cookie that only the server can read.
 
-If refresh fails (e.g. the refresh token itself expires after 90 days of inactivity), the session is tagged with `error: "RefreshAccessTokenError"` and the user is prompted to sign in again.
+If refresh fails, only the calendar is affected. The briefing then asks the user to sign out and back in.
 
 ---
 
@@ -372,7 +368,7 @@ app/
   (auth)/login/           — Azure AD sign-in page
   (dashboard)/
     dashboard/            — Project list + focus mode
-    projects/[id]/        — Project workspace (milestones, tasks, logs, AI, scheduler)
+    projects/[id]/        — Project workspace (Work, Updates and Team tabs)
     briefing/             — Daily briefing: my tasks, project snapshots, meetings
     supervisor/           — Supervisor view of shared team progress
     invites/[token]/      — Invite accept/decline
@@ -385,34 +381,28 @@ app/
     tasks/[id]/comments/  — Task comment CRUD (members post, authors delete)
     projects/[id]/activity/ — Project activity feed (last 50 events)
     search/               — Global search across projects, milestones, tasks
-    channels/messages/    — Teams channel message feed via Microsoft Graph
     invites/              — Invite creation + acceptance (fires invite_received notifications)
     members/              — Member role management + supervisor sharing
     progress-logs/        — Progress log CRUD
     availability/         — Focus mode upsert
-    calendar/             — Graph calendar: events, find-times, book
+    calendar/             — Upcoming Outlook meetings
     ai/query/             — Claude query with milestone + task + log context
     hearts/               — AI quota
     notifications/        — Notification CRUD + daily generate cron
 components/
-  MilestoneBoard          — Accordion milestone/task/subtask board
-  TaskDetailSlider        — Slide-over panel for full task editing
-  ProgressLogForm         — Freeform status log UI
-  AIQueryBox              — AI query box with preset quick-actions
-  NotificationBell        — Header bell with unread badge + dropdown
-  MeetingScheduler        — Graph availability finder + booking
-  CalendarBriefing        — Today's meetings from Outlook
-  FocusModePanel          — Focus mode toggle
-  SharingSettings         — Supervisor sharing toggle
-  SearchBar               — Global header search with debounced results dropdown
-  ActivityFeed            — Per-project event timeline (client component)
-  ChannelFeed             — Teams channel message reader (client component)
-  DashboardShell          — Nav shell with search + hearts + notification bell + user menu
+  DashboardShell          — Header, navigation and menus
+  AskAI                   — AI questions, on the project and supervisor pages
+  CalendarBriefing        — Upcoming Outlook meetings
+  project/                — Task board, task panel, updates and team
+  ui/                     — Shared pieces: button, card, badge, field, dialog, toast
 lib/
   auth.ts                 — NextAuth config with Azure AD + token refresh
   notifications.ts        — Server-side notification helper (service role, deduplicates)
   ai/agent.ts             — Claude Sonnet query with milestone + task + log context building
-  graph/client.ts         — Microsoft Graph API client (Teams + Calendar)
+  graph/client.ts         — Reads the Outlook calendar
+  m365-links.ts           — Teams, meeting and email links
+  api/auth.ts             — Sign-in and membership checks for API routes
+  fetcher.ts, format.ts   — API calls and dates (campus time) for the UI
   supabase/               — Server / client / demo Supabase factories
 types/
   database.ts             — Full TypeScript type definitions for all tables

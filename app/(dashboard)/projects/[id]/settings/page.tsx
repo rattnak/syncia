@@ -10,7 +10,7 @@ export default async function ProjectSettingsPage({ params }: { params: Promise<
 
   const { data: project } = await supabase
     .from('projects')
-    .select('id, name, description')
+    .select('id, name, description, teams_channel_url')
     .eq('id', id)
     .single()
 
@@ -24,7 +24,7 @@ export default async function ProjectSettingsPage({ params }: { params: Promise<
     .eq('status', 'active')
     .single()
 
-  if (!myMembership) redirect('/dashboard')
+  if (!myMembership) notFound()
 
   return (
     <ProjectSettingsClient

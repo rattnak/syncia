@@ -9,18 +9,15 @@ declare module 'next-auth' {
       email?: string | null
       image?: string | null
     }
-    /** Microsoft Graph delegated access token (for Calendar API) */
-    accessToken?: string
-    /** Azure AD Object ID of the authenticated user */
-    aadObjectId?: string
   }
 }
 
 declare module 'next-auth/jwt' {
   interface JWT {
+    /** Microsoft Graph tokens. Kept in the encrypted cookie, never sent to the browser's code. */
     accessToken?: string
     refreshToken?: string
     expiresAt?: number
-    aadObjectId?: string
+    error?: string
   }
 }

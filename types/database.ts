@@ -240,3 +240,9 @@ export interface Database {
     Enums: Record<string, never>
   }
 }
+
+type Row<T extends keyof Database['public']['Tables']> = Database['public']['Tables'][T]['Row']
+export type Task = Row<'tasks'>
+export type Subtask = Row<'subtasks'>
+export type Milestone = Row<'milestones'>
+export type ProgressLog = Row<'progress_logs'>
