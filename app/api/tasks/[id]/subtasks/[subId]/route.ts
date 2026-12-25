@@ -1,26 +1,13 @@
-import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
+import { NextResponse } from 'next/server'
+import { apiRoute, assertAssignable, requireTask, throwIfDbError } from '@/lib/api/auth'
 
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string; subId: string }> }) {
+type Context = { params: Promise<{ id: string; subId: string }> }
+
+export const PATCH = apiRoute(async (req, { params }: Context) => {
   const { id, subId } = await params
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
+  const { supabase, task } = await requireTask(id)
   const body = await req.json() as { title?: string; is_completed?: boolean; assigneeId?: string | null; due_date?: string | null }
-
-  const { data: task } = await supabase.from('tasks').select('project_id').eq('id', id).single()
-  if (!task) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-
-  const { data: membership } = await supabase
-    .from('project_members')
-    .select('role')
-    .eq('project_id', task.project_id)
-    .eq('user_id', user.id)
-    .eq('status', 'active')
-    .single()
-
-  if (!membership) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  await assertAssignable(supabase, task.project_id, body.assigneeId)
 
   const { data: subtask, error } = await supabase
     .from('subtasks')
@@ -34,32 +21,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     .eq('task_id', id)
     .select()
     .single()
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  if (!subtask) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  throwIfDbError(error)
   return NextResponse.json({ subtask })
-}
+})
 
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string; subId: string }> }) {
+export const DELETE = apiRoute(async (_req, { params }: Context) => {
   const { id, subId } = await params
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
-  const { data: task } = await supabase.from('tasks').select('project_id').eq('id', id).single()
-  if (!task) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-
-  const { data: membership } = await supabase
-    .from('project_members')
-    .select('role')
-    .eq('project_id', task.project_id)
-    .eq('user_id', user.id)
-    .eq('status', 'active')
-    .single()
-
-  if (!membership) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-
+  const { supabase } = await requireTask(id)
   const { error } = await supabase.from('subtasks').delete().eq('id', subId).eq('task_id', id)
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  throwIfDbError(error)
   return NextResponse.json({ success: true })
-}
+})

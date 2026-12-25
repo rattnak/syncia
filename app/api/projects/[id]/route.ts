@@ -1,107 +1,37 @@
-import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
+import { NextResponse } from 'next/server'
+import { ApiError, apiRoute, requireMember, requireUser, throwIfDbError } from '@/lib/api/auth'
 
-// PATCH /api/projects/[id]  — edit name/description (leaders only)
-export async function PATCH(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+// Edit name or description (leaders only)
+export const PATCH = apiRoute(async (req, { params }: { params: Promise<{ id: string }> }) => {
   const { id } = await params
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
-  const { data: membership } = await supabase
-    .from('project_members')
-    .select('role')
-    .eq('project_id', id)
-    .eq('user_id', user.id)
-    .eq('status', 'active')
-    .single()
-
-  if (!membership || membership.role !== 'leader') {
-    return NextResponse.json({ error: 'Only project leaders can edit project details.' }, { status: 403 })
-  }
+  const { supabase } = await requireMember(id, 'leader')
 
   const body = await req.json()
   const updates: { name?: string; description?: string | null } = {}
   if (typeof body.name === 'string' && body.name.trim()) updates.name = body.name.trim()
   if ('description' in body) updates.description = body.description?.trim() || null
+  if (!Object.keys(updates).length) throw new ApiError(400, 'Nothing to update.')
 
-  if (!Object.keys(updates).length) {
-    return NextResponse.json({ error: 'Nothing to update.' }, { status: 400 })
-  }
-
-  const { error } = await supabase
-    .from('projects')
-    .update(updates)
-    .eq('id', id)
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  const { error } = await supabase.from('projects').update(updates).eq('id', id)
+  throwIfDbError(error)
   return NextResponse.json({ success: true, updates })
-}
+})
 
-// DELETE /api/projects/[id]  body: { action: 'leave' | 'delete' }
-export async function DELETE(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+// Body: { action: 'leave' | 'delete' }
+export const DELETE = apiRoute(async (req, { params }: { params: Promise<{ id: string }> }) => {
   const { id } = await params
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
   const { action } = await req.json()
-  if (!['leave', 'delete'].includes(action)) {
-    return NextResponse.json({ error: 'Invalid action.' }, { status: 400 })
-  }
 
   if (action === 'delete') {
-    const { data: myMembership } = await supabase
-      .from('project_members').select('role')
-      .eq('project_id', id).eq('user_id', user.id).eq('status', 'active').single()
-    if (!myMembership || myMembership.role !== 'leader') {
-      return NextResponse.json({ error: 'Only a leader can delete the project.' }, { status: 403 })
-    }
+    const { supabase } = await requireMember(id, 'leader')
     const { error } = await supabase.from('projects').delete().eq('id', id)
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-    return NextResponse.json({ success: true })
+    throwIfDbError(error)
+  } else if (action === 'leave') {
+    const { supabase } = await requireUser()
+    const { error } = await supabase.rpc('leave_project', { p_project_id: id })
+    throwIfDbError(error)
+  } else {
+    throw new ApiError(400, 'Invalid action.')
   }
-
-  // action === 'leave'
-  const { data: myMembership } = await supabase
-    .from('project_members')
-    .select('id, role')
-    .eq('project_id', id)
-    .eq('user_id', user.id)
-    .eq('status', 'active')
-    .single()
-
-  if (!myMembership) {
-    return NextResponse.json({ error: 'You are not an active member of this project.' }, { status: 404 })
-  }
-
-  if (myMembership.role === 'leader') {
-    const { data: leaders } = await supabase
-      .from('project_members')
-      .select('user_id')
-      .eq('project_id', id)
-      .eq('role', 'leader')
-      .eq('status', 'active')
-
-    const otherLeaders = (leaders ?? []).filter((l) => l.user_id !== user.id)
-    if (otherLeaders.length === 0) {
-      return NextResponse.json({
-        error: 'You are the only leader. Promote another member to leader before leaving.',
-      }, { status: 400 })
-    }
-  }
-
-  const { error } = await supabase
-    .from('project_members')
-    .update({ status: 'left' })
-    .eq('id', myMembership.id)
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ success: true })
-}
+})

@@ -1,5 +1,6 @@
 import type { NextAuthOptions } from 'next-auth'
 import AzureADProvider from 'next-auth/providers/azure-ad'
+import { startSupabaseSession } from '@/lib/supabase/server'
 
 async function refreshAccessToken(token: Record<string, unknown>) {
   try {
@@ -56,13 +57,20 @@ export const authOptions: NextAuthOptions = {
     }),
   ],
   callbacks: {
-    async signIn({ profile }) {
+    async signIn({ account, profile }) {
       const p = profile as { email?: string; preferred_username?: string; upn?: string } | undefined
       const email = (p?.email ?? p?.preferred_username ?? p?.upn ?? '').toLowerCase()
-      console.log('[auth] signIn profile email:', email)
       if (!email.endsWith('@fhsu.edu')) {
-        console.log('[auth] signIn rejected — not an @fhsu.edu address')
+        console.warn('[auth] sign-in rejected: not an @fhsu.edu address')
         return false
+      }
+
+      const failed = `${process.env.NEXTAUTH_URL ?? ''}/login?error=SupabaseSession`
+      if (!account?.id_token) return failed
+      const { error } = await startSupabaseSession(account.id_token, account.access_token)
+      if (error) {
+        console.error('[auth] Supabase rejected the Microsoft ID token:', error.message)
+        return failed
       }
       return true
     },

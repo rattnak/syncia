@@ -1,22 +1,39 @@
+import { createServerClient } from '@supabase/ssr'
 import { getToken } from 'next-auth/jwt'
 import { NextResponse, type NextRequest } from 'next/server'
 import { isDemo } from '@/lib/demo'
 
+// A signed-in user has two sessions: NextAuth holds the Microsoft token for the
+// calendar, and Supabase decides what data they can see. Pages need both.
 export async function middleware(request: NextRequest) {
-  // Demo mode: skip all auth checks so the UI can be previewed without any backend
-  if (await isDemo(request.cookies)) {
-    return NextResponse.next()
-  }
+  if (await isDemo(request.cookies)) return NextResponse.next()
 
-  const token = await getToken({ req: request, secret: process.env.NEXTAUTH_SECRET })
+  let response = NextResponse.next({ request })
+  const supabase = createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      cookies: {
+        getAll: () => request.cookies.getAll(),
+        setAll(list) {
+          list.forEach(({ name, value }) => request.cookies.set(name, value))
+          response = NextResponse.next({ request })
+          list.forEach(({ name, value, options }) => response.cookies.set(name, value, options))
+        },
+      },
+    }
+  )
 
-  if (!token) {
-    const url = request.nextUrl.clone()
-    url.pathname = '/login'
-    return NextResponse.redirect(url)
-  }
+  const [token, { data: { user } }] = await Promise.all([
+    getToken({ req: request, secret: process.env.NEXTAUTH_SECRET }),
+    supabase.auth.getUser(), // also refreshes an expired session
+  ])
+  if (token && user) return response
 
-  return NextResponse.next()
+  const login = new URL('/login', request.url)
+  login.searchParams.set('callbackUrl', request.nextUrl.pathname)
+  if (token) login.searchParams.set('error', 'SessionExpired')
+  return NextResponse.redirect(login)
 }
 
 export const config = {

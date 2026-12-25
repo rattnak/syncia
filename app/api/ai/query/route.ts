@@ -1,9 +1,10 @@
-import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
+import { NextResponse } from 'next/server'
+import { ApiError, apiRoute, requireMember, requireUser, throwIfDbError } from '@/lib/api/auth'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { runAgentQuery } from '@/lib/ai/agent'
 import { isDemo } from '@/lib/demo'
 
-export async function POST(req: NextRequest) {
+export const POST = apiRoute(async (req) => {
   // Demo mode: return a canned answer. Demo visitors are anonymous, so this must
   // stay ahead of everything else or they could run up real AI charges.
   if (await isDemo()) {
@@ -13,23 +14,9 @@ export async function POST(req: NextRequest) {
     })
   }
 
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
   const { query, projectId, subjectUserId } = await req.json()
-  if (!query) return NextResponse.json({ error: 'Missing query' }, { status: 400 })
-
-  // Check heart balance (but don't deduct yet — only charge on success)
-  const { data: hearts } = await supabase
-    .from('hearts')
-    .select('id, remaining')
-    .eq('user_id', user.id)
-    .single()
-
-  if (!hearts || hearts.remaining < 1) {
-    return NextResponse.json({ error: 'No hearts remaining. Try again tomorrow.' }, { status: 429 })
-  }
+  if (!query) throw new ApiError(400, 'Missing query')
+  const { supabase, user } = projectId ? await requireMember(projectId) : await requireUser()
 
   let logsQuery = supabase.from('progress_logs').select('title,description,status,created_at')
   if (projectId) logsQuery = logsQuery.eq('project_id', projectId)
@@ -74,7 +61,11 @@ export async function POST(req: NextRequest) {
     milestones = (msRows ?? []).map((m) => ({ title: m.title, status: m.status, target_date: m.target_date }))
   }
 
-  // Run AI — deduct heart only if the call succeeds
+  // Take the heart first, so that parallel requests cannot spend the same one,
+  // and give it back if the call fails.
+  const { error: heartError } = await supabase.rpc('consume_heart')
+  throwIfDbError(heartError)
+
   let answer: string
   try {
     answer = await runAgentQuery({
@@ -87,14 +78,10 @@ export async function POST(req: NextRequest) {
       milestones,
     })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'AI request failed'
-    return NextResponse.json({ error: msg }, { status: 502 })
+    console.error('[ai] query failed:', err)
+    await createAdminClient().rpc('refund_heart', { p_user_id: user.id })
+    throw new ApiError(502, 'The AI assistant is not available right now. You were not charged a heart.')
   }
 
-  await supabase
-    .from('hearts')
-    .update({ remaining: hearts.remaining - 1 })
-    .eq('id', hearts.id)
-
   return NextResponse.json({ answer })
-}
+})

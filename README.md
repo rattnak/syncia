@@ -16,7 +16,7 @@ Syncia gives student project teams a single place to coordinate work from start 
   - Teams: auto-create a private Teams channel per project, invite members, book meetings
   - Meeting scheduler: find mutual availability across all members and book directly from the app
 - **In-app notifications** — task assignments, overdue alerts, milestone due-date warnings, stale project nudges, invite receipts; daily cron at 8am UTC
-- **AI assistant** — project-aware chat powered by Claude (all members); reads milestones, tasks, and progress logs; preset quick-actions for common queries; 10-query daily limit (hearts) per user
+- **AI assistant** — project-aware chat powered by Claude (all members); reads milestones, tasks, and progress logs; preset quick-actions for common queries; 20-query daily limit (hearts) per user
 - **Supervisor dashboard** — supervisors see progress logs for students who opt in; AI query over shared data
 - **Daily briefing** — personal view of tasks due this week (grouped by urgency), per-project health snapshots, active logs across all projects, and today's calendar
 - **Task comments** — threaded comments on any task; visible to all project members; author can delete their own
@@ -329,16 +329,37 @@ Run migrations in order against your Supabase project:
 ```
 supabase/migrations/20260514000000_phase1_schema.sql     — profiles, projects, members, invites
 supabase/migrations/20260526000000_phase2_5_schema.sql   — availability, progress_logs, hearts, ai_audit_log
+supabase/migrations/20260601000000_helper_overloads.sql  — membership helpers used by later rules
 supabase/migrations/20260624000000_phase6_tasks.sql      — milestones, tasks, subtasks
 supabase/migrations/20260624000001_notifications.sql     — notifications
 supabase/migrations/20260625000000_task_comments_activity.sql — task_comments, activity_feed
+supabase/migrations/20261224000000_repair_access_rules.sql — access rules, membership functions, AI quota
 ```
+
+Membership, invites and the AI quota can only be changed through database functions such as `create_project` and `respond_to_invite`. This holds even for someone who calls the Supabase API directly.
+
+In the Supabase dashboard, under **Authentication → Providers**:
+
+1. Enable **Azure**. Use the same client ID and secret as `AZURE_AD_CLIENT_ID` and `AZURE_AD_CLIENT_SECRET`, and set the tenant URL to `https://login.microsoftonline.com/<AZURE_AD_TENANT_ID>`.
+2. Turn off **Email**, so that Microsoft is the only way in.
+
+To make someone a supervisor, set `role` to `supervisor` on their row in `profiles`.
+
+### Testing
+
+```bash
+npm test                 # unit tests, and access rules in an in-memory Postgres
+```
+
+The full pilot flow runs against the app and a local Supabase (needs Docker). `npm run test:flow` refuses to run against anything but localhost.
 
 ---
 
 ## Authentication & Token Refresh
 
-Sign-in uses Azure AD via NextAuth. The JWT callback stores the Graph `access_token` and `refresh_token`. When the access token is within 60 seconds of expiry, it is silently refreshed against the Azure AD `/oauth2/v2.0/token` endpoint — no re-login required.
+Sign-in uses Azure AD via NextAuth. During sign-in, `lib/auth.ts` also exchanges Microsoft's ID token for a Supabase session, which decides what data the user can see. `middleware.ts` keeps that session fresh and requires both.
+
+ The JWT callback stores the Graph `access_token` and `refresh_token`. When the access token is within 60 seconds of expiry, it is silently refreshed against the Azure AD `/oauth2/v2.0/token` endpoint — no re-login required.
 
 If refresh fails (e.g. the refresh token itself expires after 90 days of inactivity), the session is tagged with `error: "RefreshAccessTokenError"` and the user is prompted to sign in again.
 
@@ -371,7 +392,7 @@ app/
     availability/         — Focus mode upsert
     calendar/             — Graph calendar: events, find-times, book
     ai/query/             — Claude query with milestone + task + log context
-    hearts/               — AI quota (get + daily reset cron)
+    hearts/               — AI quota
     notifications/        — Notification CRUD + daily generate cron
 components/
   MilestoneBoard          — Accordion milestone/task/subtask board
@@ -403,10 +424,9 @@ types/
 
 | Schedule | Endpoint | What it does |
 |----------|----------|-------------|
-| `0 0 * * *` (midnight UTC) | `/api/hearts/reset` | Resets AI query quota to 10 for all users |
 | `0 8 * * *` (8am UTC) | `/api/notifications/generate` | Creates overdue task alerts, milestone due-date warnings, and stale project nudges |
 
-Both cron endpoints require `Authorization: Bearer <CRON_SECRET>`.
+The endpoint requires `Authorization: Bearer <CRON_SECRET>`. The AI quota needs no cron job: the database refills it on first use each day (Kansas time).
 
 ---
 

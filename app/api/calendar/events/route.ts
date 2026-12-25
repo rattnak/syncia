@@ -1,11 +1,11 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
-import { createClient } from '@/lib/supabase/server'
+import { apiRoute, requireUser } from '@/lib/api/auth'
 import { getUserCalendarEvents } from '@/lib/graph/client'
 import { isDemo } from '@/lib/demo'
 
-export async function GET(req: NextRequest) {
+export const GET = apiRoute(async (req) => {
   // Demo mode: return mock calendar events
   if (await isDemo()) {
     const now = new Date()
@@ -46,10 +46,7 @@ export async function GET(req: NextRequest) {
     const events = await getUserCalendarEvents(session.accessToken as string, daysAhead)
 
     // Match events to Syncia projects via attendee email overlap
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-
-    if (!user) return NextResponse.json({ events })
+    const { supabase, user } = await requireUser()
 
     // Fetch memberships
     const { data: memberships } = await supabase
@@ -113,4 +110,4 @@ export async function GET(req: NextRequest) {
     const msg = err instanceof Error ? err.message : 'Unknown error'
     return NextResponse.json({ error: msg }, { status: 503 })
   }
-}
+})

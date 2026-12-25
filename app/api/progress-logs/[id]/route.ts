@@ -1,15 +1,11 @@
-import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
+import { NextResponse } from 'next/server'
+import { apiRoute, requireUser, throwIfDbError } from '@/lib/api/auth'
 import type { ProgressStatus } from '@/types/database'
 
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export const PATCH = apiRoute(async (req, { params }: { params: Promise<{ id: string }> }) => {
   const { id } = await params
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
+  const { supabase, user } = await requireUser()
   const body = await req.json() as { title?: string; description?: string | null; status?: ProgressStatus }
-
   const { data: log, error } = await supabase
     .from('progress_logs')
     .update({
@@ -22,25 +18,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     .eq('user_id', user.id)
     .select()
     .single()
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  if (!log) return NextResponse.json({ error: 'Not found or forbidden' }, { status: 404 })
-
+  throwIfDbError(error)
   return NextResponse.json({ log })
-}
+})
 
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export const DELETE = apiRoute(async (_req, { params }: { params: Promise<{ id: string }> }) => {
   const { id } = await params
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
-  const { error } = await supabase
-    .from('progress_logs')
-    .delete()
-    .eq('id', id)
-    .eq('user_id', user.id)
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  const { supabase, user } = await requireUser()
+  const { error } = await supabase.from('progress_logs').delete().eq('id', id).eq('user_id', user.id)
+  throwIfDbError(error)
   return NextResponse.json({ success: true })
-}
+})

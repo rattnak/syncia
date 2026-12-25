@@ -217,7 +217,26 @@ export interface Database {
       }
     }
     Views: Record<string, never>
-    Functions: Record<string, never>
+    Functions: {
+      create_project: {
+        Args: { p_name: string; p_description?: string | null }
+        Returns: Database['public']['Tables']['projects']['Row']
+      }
+      respond_to_invite: { Args: { p_token: string; p_accept: boolean }; Returns: string }
+      leave_project: { Args: { p_project_id: string }; Returns: undefined }
+      remove_member: { Args: { p_project_id: string; p_user_id: string }; Returns: undefined }
+      set_member_role: {
+        Args: { p_project_id: string; p_user_id: string; p_role: MemberRole }
+        Returns: undefined
+      }
+      set_sharing: {
+        Args: { p_project_id: string; p_share: boolean; p_supervisor_id?: string | null }
+        Returns: undefined
+      }
+      get_hearts: { Args: Record<string, never>; Returns: Database['public']['Tables']['hearts']['Row'] }
+      consume_heart: { Args: Record<string, never>; Returns: number }
+      refund_heart: { Args: { p_user_id: string }; Returns: undefined }
+    }
     Enums: Record<string, never>
   }
 }

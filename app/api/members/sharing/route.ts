@@ -1,52 +1,37 @@
-import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
+import { NextResponse } from 'next/server'
+import { ApiError, apiRoute, requireMember, requireUser, throwIfDbError } from '@/lib/api/auth'
 
-// GET: fetch the user's sharing preference for a project
-export async function GET(req: NextRequest) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
+// The signed-in user's own sharing choice for a project
+export const GET = apiRoute(async (req) => {
   const projectId = req.nextUrl.searchParams.get('projectId')
-  if (!projectId) return NextResponse.json({ error: 'Missing projectId' }, { status: 400 })
-
+  const { supabase, user } = await requireMember(projectId)
   const { data } = await supabase
     .from('project_members')
     .select('share_with_supervisor, supervisor_id')
-    .eq('project_id', projectId)
+    .eq('project_id', projectId!)
     .eq('user_id', user.id)
     .eq('status', 'active')
     .single()
-
   return NextResponse.json({ sharing: data ?? null })
-}
+})
 
-// PATCH: toggle share_with_supervisor and/or set supervisor_id
-export async function PATCH(req: NextRequest) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
-  const body = await req.json() as {
-    projectId: string
+export const PATCH = apiRoute(async (req) => {
+  const { projectId, shareWithSupervisor, supervisorId } = await req.json() as {
+    projectId?: string
     shareWithSupervisor?: boolean
     supervisorId?: string | null
   }
-
-  if (!body.projectId) return NextResponse.json({ error: 'Missing projectId' }, { status: 400 })
-
-  const { data, error } = await supabase
-    .from('project_members')
-    .update({
-      ...(typeof body.shareWithSupervisor === 'boolean' && { share_with_supervisor: body.shareWithSupervisor }),
-      ...(body.supervisorId !== undefined && { supervisor_id: body.supervisorId }),
-    })
-    .eq('project_id', body.projectId)
-    .eq('user_id', user.id)
-    .eq('status', 'active')
-    .select('share_with_supervisor, supervisor_id')
-    .single()
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  return NextResponse.json({ sharing: data })
-}
+  if (!projectId || typeof shareWithSupervisor !== 'boolean') {
+    throw new ApiError(400, 'Missing projectId or shareWithSupervisor.')
+  }
+  const { supabase } = await requireUser()
+  const { error } = await supabase.rpc('set_sharing', {
+    p_project_id: projectId,
+    p_share: shareWithSupervisor,
+    p_supervisor_id: supervisorId ?? null,
+  })
+  throwIfDbError(error)
+  return NextResponse.json({
+    sharing: { share_with_supervisor: shareWithSupervisor, supervisor_id: supervisorId ?? null },
+  })
+})

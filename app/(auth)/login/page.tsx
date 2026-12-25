@@ -2,7 +2,7 @@
 
 import { signIn } from 'next-auth/react'
 import { useSearchParams } from 'next/navigation'
-import { Suspense, useEffect, useState } from 'react'
+import { Suspense, useState } from 'react'
 
 const errorMessage: Record<string, string> = {
   OAuthSignin:        'Could not start Microsoft sign-in.',
@@ -11,6 +11,8 @@ const errorMessage: Record<string, string> = {
   Callback:           'Sign-in callback failed.',
   AccessDenied:       'Access denied — sign in with an @fhsu.edu Microsoft account.',
   Verification:       'Verification failed.',
+  SupabaseSession:    'Microsoft signed you in, but Syncia could not open your account. Please try again or tell your project leader.',
+  SessionExpired:     'Your session has expired. Please sign in again.',
   Default:            'An unexpected error occurred during sign-in.',
 }
 
@@ -19,14 +21,14 @@ function LoginForm() {
   const error = searchParams.get('error')
   const [loading, setLoading] = useState(false)
 
-  useEffect(() => {
-    document.cookie = 'syncia-demo=; path=/; max-age=0'
-  }, [])
+  // Only follow paths on this site, never a full address from the URL bar.
+  const requested = searchParams.get('callbackUrl') ?? ''
+  const callbackUrl = /^\/(?![/\\])/.test(requested) ? requested : '/dashboard'
 
   async function handleSignIn() {
     setLoading(true)
     try {
-      await signIn('azure-ad', { callbackUrl: '/dashboard' })
+      await signIn('azure-ad', { callbackUrl })
     } catch {
       setLoading(false)
     }
