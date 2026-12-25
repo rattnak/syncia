@@ -2,10 +2,11 @@ import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import type { Database } from '@/types/database'
 import { createDemoClient } from './demo'
+import { isDemo } from '@/lib/demo'
 
 export async function createClient() {
   const cookieStore = await cookies()
-  if (process.env.DEMO_MODE === 'true' || cookieStore.get('syncia-demo')?.value === '1') {
+  if (await isDemo(cookieStore)) {
     return createDemoClient() as unknown as ReturnType<typeof createServerClient<Database>>
   }
 

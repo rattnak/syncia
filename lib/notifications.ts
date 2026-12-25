@@ -1,4 +1,5 @@
 import { createClient as createServiceClient } from '@supabase/supabase-js'
+import { isDemo } from '@/lib/demo'
 import type { NotificationType } from '@/types/database'
 
 interface NotificationInput {
@@ -9,6 +10,8 @@ interface NotificationInput {
 
 // Uses service role to bypass RLS — call only from trusted server-side routes
 export async function createNotification({ userId, type, payload }: NotificationInput) {
+  if (await isDemo()) return
+
   const supabase = createServiceClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!

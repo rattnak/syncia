@@ -2,9 +2,10 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { bookMeeting } from '@/lib/graph/client'
+import { isDemo } from '@/lib/demo'
 
 export async function POST(req: NextRequest) {
-  if (process.env.DEMO_MODE === 'true') {
+  if (await isDemo()) {
     const { subject, start, end } = await req.json()
     return NextResponse.json({
       event: {

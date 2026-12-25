@@ -356,7 +356,7 @@ app/
     supervisor/           — Supervisor view of shared team progress
     invites/[token]/      — Invite accept/decline
   api/
-    auth/                 — NextAuth + magic-link + demo routes
+    auth/                 — NextAuth + demo routes
     projects/             — Project CRUD
     milestones/           — Milestone CRUD
     tasks/                — Task CRUD (fires task_assigned notifications + activity log)

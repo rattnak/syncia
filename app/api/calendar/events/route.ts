@@ -3,10 +3,11 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import { getUserCalendarEvents } from '@/lib/graph/client'
+import { isDemo } from '@/lib/demo'
 
 export async function GET(req: NextRequest) {
   // Demo mode: return mock calendar events
-  if (process.env.DEMO_MODE === 'true') {
+  if (await isDemo()) {
     const now = new Date()
     return NextResponse.json({
       events: [
