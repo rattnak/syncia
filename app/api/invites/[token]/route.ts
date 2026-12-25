@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import { addTeamsChannelMember } from '@/lib/graph/client'
+import { isDemo } from '@/lib/demo'
 
 // POST /api/invites/[token]  body: { action: 'accept' | 'decline' }
 export async function POST(
@@ -12,7 +13,7 @@ export async function POST(
   const { token } = await params
 
   // Demo mode: always succeed
-  if (process.env.DEMO_MODE === 'true') {
+  if (await isDemo()) {
     const { action } = await req.json()
     return NextResponse.json({ success: true, action })
   }

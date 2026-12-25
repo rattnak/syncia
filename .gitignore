@@ -37,3 +37,7 @@ extension/config.js
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# supabase CLI
+supabase/.temp
+supabase/.branches

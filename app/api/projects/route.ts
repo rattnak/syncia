@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import { createTeamsChannel } from '@/lib/graph/client'
+import { isDemo } from '@/lib/demo'
 
 export async function GET() {
   const supabase = await createClient()
@@ -23,7 +24,7 @@ export async function POST(req: NextRequest) {
   if (!name) return NextResponse.json({ error: 'Missing name' }, { status: 400 })
 
   // Demo mode: skip real DB, return an existing mock project so the router can navigate to it
-  if (process.env.DEMO_MODE === 'true') {
+  if (await isDemo()) {
     return NextResponse.json({
       project: {
         id: 'proj-001',

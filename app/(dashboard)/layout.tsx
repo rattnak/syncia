@@ -1,14 +1,13 @@
 import { createClient } from '@/lib/supabase/server'
-import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import DashboardShell from '@/components/DashboardShell'
+import { isDemo } from '@/lib/demo'
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const cookieStore = await cookies()
-  const isDemo = process.env.DEMO_MODE === 'true' || cookieStore.get('syncia-demo')?.value === '1'
+  const demo = await isDemo()
 
   let email = 'c_mong@fhsu.edu'
-  if (!isDemo) {
+  if (!demo) {
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) redirect('/login')
@@ -16,7 +15,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   }
 
   return (
-    <DashboardShell email={email} isDemo={isDemo}>
+    <DashboardShell email={email} isDemo={demo}>
       {children}
     </DashboardShell>
   )

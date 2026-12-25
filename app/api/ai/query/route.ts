@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { runAgentQuery } from '@/lib/ai/agent'
+import { isDemo } from '@/lib/demo'
 
 export async function POST(req: NextRequest) {
-  // Demo mode: return a canned answer so the UI can be previewed
-  if (process.env.DEMO_MODE === 'true') {
+  // Demo mode: return a canned answer. Demo visitors are anonymous, so this must
+  // stay ahead of everything else or they could run up real AI charges.
+  if (await isDemo()) {
     const { query } = await req.json()
     return NextResponse.json({
-      answer: `[Demo] This is a simulated AI response to: "${query}". In production this would be answered by Claude Haiku using live progress log data.`,
+      answer: `[Demo] This is a simulated AI response to: "${query}". In production this would be answered by Claude using live project data.`,
     })
   }
 

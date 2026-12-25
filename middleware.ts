@@ -1,9 +1,10 @@
 import { getToken } from 'next-auth/jwt'
 import { NextResponse, type NextRequest } from 'next/server'
+import { isDemo } from '@/lib/demo'
 
 export async function middleware(request: NextRequest) {
   // Demo mode: skip all auth checks so the UI can be previewed without any backend
-  if (process.env.DEMO_MODE === 'true' || request.cookies.get('syncia-demo')?.value === '1') {
+  if (await isDemo(request.cookies)) {
     return NextResponse.next()
   }
 

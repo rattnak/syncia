@@ -1,4 +1,5 @@
 import { createClient as createServiceClient } from '@supabase/supabase-js'
+import { isDemo } from '@/lib/demo'
 
 interface ActivityInput {
   projectId: string
@@ -15,6 +16,7 @@ const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY
 export async function logActivity(input: ActivityInput) {
   if (!SUPABASE_URL || !SERVICE_KEY) return
   try {
+    if (await isDemo()) return
     const supabase = createServiceClient(SUPABASE_URL, SERVICE_KEY)
     await supabase.from('activity_feed').insert({
       project_id: input.projectId,

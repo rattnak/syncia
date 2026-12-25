@@ -1,7 +1,7 @@
 /**
  * Demo-mode Supabase client.
  * Returns static mock data so the UI can be previewed without any live backend.
- * Only used when DEMO_MODE=true in .env.local
+ * Used when isDemo() is true; see lib/demo.ts.
  */
 
 const MOCK_USER = {
