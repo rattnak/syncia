@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
-import { getServerSession } from 'next-auth'
-import { authOptions } from '@/lib/auth'
-import { apiRoute, requireUser } from '@/lib/api/auth'
+import { getMicrosoftToken } from '@/lib/auth'
+import { ApiError, apiRoute, requireUser } from '@/lib/api/auth'
 import { getUserCalendarEvents } from '@/lib/graph/client'
 import { isDemo } from '@/lib/demo'
 
@@ -35,15 +34,11 @@ export const GET = apiRoute(async (req) => {
     })
   }
 
-  const session = await getServerSession(authOptions)
-  if (!session?.accessToken) {
-    return NextResponse.json({ error: 'Unauthorized or missing Graph token' }, { status: 401 })
-  }
-
-  const daysAhead = parseInt(req.nextUrl.searchParams.get('days') ?? '7', 10)
+  const accessToken = await getMicrosoftToken(req)
+  if (!accessToken) throw new ApiError(403, 'Sign out and back in to reconnect your Outlook calendar.')
 
   try {
-    const events = await getUserCalendarEvents(session.accessToken as string, daysAhead)
+    const events = await getUserCalendarEvents(accessToken)
 
     // Match events to Syncia projects via attendee email overlap
     const { supabase, user } = await requireUser()
@@ -107,7 +102,8 @@ export const GET = apiRoute(async (req) => {
 
     return NextResponse.json({ events: taggedEvents })
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Unknown error'
-    return NextResponse.json({ error: msg }, { status: 503 })
+    if (err instanceof ApiError) throw err
+    console.error('[calendar]', err)
+    throw new ApiError(502, 'Your Outlook calendar is not available right now.')
   }
 })

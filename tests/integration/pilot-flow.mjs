@@ -61,6 +61,12 @@ async function check(label, fn) {
 }
 const expectStatus = (res, status) => { assert.equal(res.status, status, `${res.status}: ${res.text.slice(0, 200)}`); return res.json }
 
+// The loading screen is sent first, so a hidden page answers 200 and then says "not found".
+const expectHidden = (res) => {
+  assert(res.status === 404 || res.text.includes('NEXT_NOT_FOUND'), `${res.status}: the page was shown`)
+  assert(!res.text.includes(project.name), 'the page names the project')
+}
+
 const [leader, member, outsider, supervisor] = await Promise.all([
   person('leader'), person('member'), person('outsider'), person('supervisor', 'supervisor'),
 ])
@@ -139,7 +145,7 @@ await check('activity, search and focus mode work', async () => {
 await check('outsider gets nothing', async () => {
   expectStatus(await outsider.request('GET', `/api/tasks?projectId=${project.id}`), 403)
   expectStatus(await outsider.request('PATCH', `/api/tasks/${task.id}`, { status: 'done' }), 404)
-  assert.equal((await outsider.request('GET', `/projects/${project.id}`)).status, 404)
+  expectHidden(await outsider.request('GET', `/projects/${project.id}`))
 })
 
 console.log('Supervisor sharing')
@@ -188,7 +194,7 @@ await check('promote, then leave', async () => {
   expectStatus(await member.request('PATCH', who(member), { role: 'leader' }), 403)
   expectStatus(await leader.request('PATCH', who(member), { role: 'leader' }), 200)
   expectStatus(await leader.request('DELETE', `/api/projects/${project.id}`, { action: 'leave' }), 200)
-  assert.equal((await leader.request('GET', `/projects/${project.id}`)).status, 404)
+  expectHidden(await leader.request('GET', `/projects/${project.id}`))
 })
 await check('remove a member', async () => {
   const invite = expectStatus(await member.request('POST', '/api/invites', { projectId: project.id, email: outsider.email }), 200)

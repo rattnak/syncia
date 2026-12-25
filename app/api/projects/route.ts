@@ -1,8 +1,5 @@
 import { NextResponse } from 'next/server'
-import { getServerSession } from 'next-auth'
-import { authOptions } from '@/lib/auth'
 import { ApiError, apiRoute, requireUser, throwIfDbError } from '@/lib/api/auth'
-import { createTeamsChannel } from '@/lib/graph/client'
 import { isDemo } from '@/lib/demo'
 
 export const GET = apiRoute(async () => {
@@ -40,29 +37,6 @@ export const POST = apiRoute(async (req) => {
     p_description: description ?? null,
   })
   throwIfDbError(error)
-
-  // Provision a private Teams channel using the creating user's delegated token.
-  // Non-blocking: silently skipped if GRAPH_TEAM_ID is not set or the user has no Graph token.
-  if (process.env.GRAPH_TEAM_ID) {
-    try {
-      const session = await getServerSession(authOptions)
-      if (session?.accessToken) {
-        const channel = await createTeamsChannel(
-          project!.name,
-          project!.description ?? `Syncia project: ${project!.name}`,
-          session.accessToken
-        )
-        await supabase
-          .from('projects')
-          .update({ teams_channel_id: channel.id, teams_channel_url: channel.webUrl })
-          .eq('id', project!.id)
-        project!.teams_channel_id = channel.id
-        project!.teams_channel_url = channel.webUrl
-      }
-    } catch (err) {
-      console.error('[Teams] Channel provisioning failed (non-fatal):', err)
-    }
-  }
 
   return NextResponse.json({ project })
 })

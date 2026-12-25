@@ -61,7 +61,7 @@ export const GET = apiRoute(async (req) => {
       id: t.id,
       title: t.title,
       subtitle: `Task · ${t.status.replace('_', ' ')}`,
-      href: `/projects/${t.project_id}`,
+      href: `/projects/${t.project_id}?task=${t.id}`,
     })),
   ]
 

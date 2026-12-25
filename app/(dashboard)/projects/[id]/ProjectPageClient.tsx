@@ -1,410 +1,162 @@
 'use client'
 
-import { useState } from 'react'
+import { CalendarPlus, Settings, Sparkles } from 'lucide-react'
 import Link from 'next/link'
-import InviteMemberForm from './InviteMemberForm'
-import { EditProjectForm, LeaveProjectButton, RemoveMemberButton, ChangeRoleButton } from './ProjectActions'
-import ProgressLogForm from '@/components/ProgressLogForm'
-import AIQueryBox from '@/components/AIQueryBox'
-import SharingSettings from '@/components/SharingSettings'
-import MeetingScheduler from '@/components/MeetingScheduler'
-import MilestoneBoard from '@/components/MilestoneBoard'
-import TaskDetailSlider from '@/components/TaskDetailSlider'
+import { useCallback, useEffect, useState } from 'react'
 import ActivityFeed from '@/components/ActivityFeed'
-import ChannelFeed from '@/components/ChannelFeed'
+import AskAI from '@/components/AskAI'
+import TaskBoard from '@/components/project/TaskBoard'
+import TaskPanel from '@/components/project/TaskPanel'
+import { InviteCard, SharingCard, TeamList } from '@/components/project/Team'
+import type { Member, People, Person, ProjectInfo } from '@/components/project/types'
+import Updates from '@/components/project/Updates'
+import { Button, buttonClass } from '@/components/ui/button'
+import { SidePanel } from '@/components/ui/dialog'
+import { isTeamsUrl, newMeetingUrl } from '@/lib/m365-links'
+import { cn } from '@/lib/utils'
+import type { Milestone, ProgressLog, Subtask, Task } from '@/types/database'
 
-interface Profile {
-  id: string
-  full_name: string | null
-  email: string
-  role?: string
-}
-
-interface Member {
-  user_id: string
-  role: string
-  status: string
-  profile: Profile | null
-}
-
-interface Log {
-  id: string
-  title: string
-  description: string | null
-  status: string
-  created_at: string
-  updated_at: string
-  user_id: string
-  author: { id: string; full_name: string | null; email: string } | null
-}
-
-interface Project {
-  id: string
-  name: string
-  description: string | null
-  created_at: string
-  teams_channel_id: string | null
-  teams_channel_url: string | null
-}
-
-interface Milestone {
-  id: string
-  project_id: string
-  title: string
-  description: string | null
-  target_date: string | null
-  status: 'open' | 'in_progress' | 'completed' | 'cancelled'
-  created_by: string
-  created_at: string
-}
-
-interface Task {
-  id: string
-  project_id: string
-  milestone_id: string | null
-  title: string
-  description: string | null
-  assignee_id: string | null
-  assignee?: { id: string; full_name: string | null; email: string } | null
-  due_date: string | null
-  priority: 'low' | 'medium' | 'high'
-  status: 'not_started' | 'in_progress' | 'done' | 'cancelled'
-  created_by: string
-  created_at: string
-  updated_at: string
-}
-
-interface Subtask {
-  id: string
-  task_id: string
-  title: string
-  is_completed: boolean
-  assignee_id: string | null
-  due_date: string | null
-  created_by: string
-  created_at: string
-}
+const TABS = { work: 'Work', updates: 'Updates', team: 'Team' } as const
+export type Tab = keyof typeof TABS
 
 interface Props {
-  project: Project
-  myMembership: { role: string; status: string; share_with_supervisor: boolean; supervisor_id: string | null; user_id: string }
-  members: Member[]
-  availMap: Record<string, boolean>
-  logs: Log[]
-  supervisors: Array<{ id: string; name: string; email: string }>
+  project: ProjectInfo
+  me: string
   isLeader: boolean
-  memberEmailsForScheduler: string[]
-  membersForAI: Array<{ user_id: string; name: string }>
-  membersForBoard: Array<{ user_id: string; name: string; email: string }>
+  members: Member[]
+  people: People
+  focused: string[]
+  supervisors: Person[]
+  sharedWith: string | null
   milestones: Milestone[]
   tasks: Task[]
   subtasks: Subtask[]
+  logs: ProgressLog[]
+  initialTab: Tab
+  initialTaskId: string | null
 }
 
-export default function ProjectPageClient({
-  project: initialProject,
-  myMembership,
-  members: initialMembers,
-  availMap,
-  logs,
-  supervisors,
-  isLeader,
-  memberEmailsForScheduler,
-  membersForAI,
-  membersForBoard,
-  milestones: initialMilestones,
-  tasks: initialTasks,
-  subtasks: initialSubtasks,
-}: Props) {
-  const [project, setProject] = useState(initialProject)
-  const [members, setMembers] = useState(initialMembers)
-  const [editing, setEditing] = useState(false)
+export default function ProjectPageClient({ project, me, isLeader, people, focused, supervisors, sharedWith, initialTab, initialTaskId, ...initial }: Props) {
+  const [tab, setTab] = useState<Tab>(initialTab)
+  const [members, setMembers] = useState(initial.members)
+  const [milestones, setMilestones] = useState(initial.milestones)
+  const [tasks, setTasks] = useState(initial.tasks)
+  const [subtasks, setSubtasks] = useState(initial.subtasks)
+  const [logs, setLogs] = useState(initial.logs)
+  const [asking, setAsking] = useState(false)
+  // The task stays set while its panel slides out, so the panel does not go blank.
+  const [taskId, setTaskId] = useState(initialTaskId)
+  const [taskOpen, setTaskOpen] = useState(Boolean(initialTaskId))
+  const task = tasks.find((t) => t.id === taskId)
 
-  // Task detail slider state
-  const [selectedTask, setSelectedTask] = useState<Task | null>(null)
-  const [selectedSubtasks, setSelectedSubtasks] = useState<Subtask[]>([])
-  const [tasks, setTasks] = useState<Task[]>(initialTasks)
-  const [subtasksMap, setSubtasksMap] = useState<Record<string, Subtask[]>>(() => {
-    const map: Record<string, Subtask[]> = {}
-    for (const sub of initialSubtasks) {
-      if (!map[sub.task_id]) map[sub.task_id] = []
-      map[sub.task_id].push(sub)
-    }
-    return map
-  })
+  // A search result or notification can point to a task on the page already open.
+  useEffect(() => {
+    if (!initialTaskId) return
+    setTaskId(initialTaskId)
+    setTaskOpen(true)
+  }, [initialTaskId])
 
-  function handleProjectSaved(name: string, description: string | null) {
-    setProject((p) => ({ ...p, name, description }))
-    setEditing(false)
-  }
+  // Keep the address in step, so a reload or a shared link opens the same view.
+  const setUrl = useCallback((params: { tab: Tab; task?: string | null }) => {
+    const query = new URLSearchParams()
+    if (params.tab !== 'work') query.set('tab', params.tab)
+    if (params.task) query.set('task', params.task)
+    window.history.replaceState(null, '', `${window.location.pathname}${query.size ? `?${query}` : ''}`)
+  }, [])
 
-  function handleMemberRemoved(userId: string) {
-    setMembers((prev) => prev.filter((m) => m.user_id !== userId))
-  }
+  const openTask = (id: string) => { setTaskId(id); setTaskOpen(true); setUrl({ tab, task: id }) }
+  const closeTask = () => { setTaskOpen(false); setUrl({ tab }) }
+  const selectTab = (next: Tab) => { setTab(next); setUrl({ tab: next }) }
 
-  function handleRoleChanged(userId: string, newRole: string) {
-    setMembers((prev) => prev.map((m) => m.user_id === userId ? { ...m, role: newRole } : m))
-  }
-
-  function handleTaskClick(task: Task, subtaskList: Subtask[]) {
-    setSelectedTask(task)
-    setSelectedSubtasks(subtaskList)
-  }
-
-  function handleTaskUpdated(updated: Omit<Task, 'created_at' | 'updated_at'> & { created_at?: string; updated_at?: string }) {
-    setTasks((prev) => prev.map((t) => t.id === updated.id ? { ...t, ...updated } : t))
-    setSelectedTask(null)
-  }
-
-  function handleSubtasksUpdated(taskId: string, updated: Subtask[]) {
-    setSubtasksMap((prev) => ({ ...prev, [taskId]: updated }))
-  }
-
-  const activeMembers = members.filter((m) => m.status === 'active')
+  const assignable = members.filter((m) => m.status === 'active' && people[m.user_id]).map((m) => people[m.user_id])
+  const others = assignable.filter((p) => p.id !== me)
+  const count = { work: tasks.filter((t) => t.status !== 'done' && t.status !== 'cancelled').length, updates: logs.length, team: assignable.length }
 
   return (
     <div>
-      {/* ── Page header ─────────────────────────────────────────────────── */}
-      <div className="mb-6">
-        <Link href="/dashboard" className="inline-flex items-center gap-1 text-sm text-gray-400 hover:text-gray-600 transition mb-3">
-          <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-          </svg>
-          Dashboard
-        </Link>
-
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex-1 min-w-0">
-            {editing ? (
-              <EditProjectForm
-                projectId={project.id}
-                currentName={project.name}
-                currentDescription={project.description}
-                onSaved={handleProjectSaved}
-                onCancel={() => setEditing(false)}
-              />
-            ) : (
-              <div className="flex items-start gap-2">
-                <div className="flex-1 min-w-0">
-                  <h1 className="text-2xl font-bold text-gray-900 leading-tight">{project.name}</h1>
-                  {project.description && (
-                    <p className="text-gray-500 text-sm mt-1">{project.description}</p>
-                  )}
-                </div>
-                {isLeader && !editing && (
-                  <button
-                    onClick={() => setEditing(true)}
-                    title="Edit project"
-                    className="mt-1 shrink-0 p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition"
-                  >
-                    <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                    </svg>
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-            {project.teams_channel_url && (
-              <a
-                href={project.teams_channel_url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs bg-purple-50 text-purple-700 border border-purple-200 px-3 py-1.5 rounded-lg hover:bg-purple-100 transition font-medium"
-              >
-                <svg className="h-3.5 w-3.5" fill="currentColor" viewBox="0 0 24 24">
-                  <path d="M19.19 8.12a3 3 0 00-4.24 0L12 11.07 9.05 8.12a3 3 0 10-4.24 4.24L7.76 15.3l-1.95 1.95a3 3 0 104.24 4.24L12 19.54l2.95 2.95a3 3 0 004.24-4.24L17.24 16.3l1.95-1.95a3 3 0 000-3.18z" />
-                </svg>
-                Open in Teams
-              </a>
-            )}
-            <span className="text-xs bg-gray-100 text-gray-600 px-2.5 py-1 rounded-full capitalize font-medium">
-              {myMembership.role}
-            </span>
-          </div>
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-semibold tracking-tight text-gray-900">{project.name}</h1>
+          {project.description && <p className="mt-1 max-w-2xl text-sm text-gray-600">{project.description}</p>}
         </div>
+        <div className="flex shrink-0 flex-wrap gap-2">
+          <Button variant="secondary" onClick={() => setAsking(true)}><Sparkles className="h-4 w-4" aria-hidden />Ask AI</Button>
+          {others.length > 0 && (
+            <a href={newMeetingUrl(`${project.name} meeting`, others.map((p) => p.email))} target="_blank" rel="noreferrer" className={buttonClass('secondary')}>
+              <CalendarPlus className="h-4 w-4" aria-hidden />Schedule
+            </a>
+          )}
+          {isTeamsUrl(project.teams_channel_url) && (
+            <a href={project.teams_channel_url} target="_blank" rel="noreferrer" aria-label="Open in Teams" className={buttonClass('secondary')}><span className="hidden sm:inline">Open in</span>Teams</a>
+          )}
+          <Link href={`/projects/${project.id}/settings`} aria-label="Project settings" className={buttonClass('secondary', 'md', 'w-9 px-0')}><Settings className="h-4 w-4" /></Link>
+        </div>
+      </header>
+
+      <div role="tablist" aria-label="Project sections" className="mb-5 mt-5 flex gap-5 border-b border-gray-200">
+        {(Object.keys(TABS) as Tab[]).map((key, i, keys) => (
+          <button
+            key={key}
+            id={`tab-${key}`}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            aria-controls="project-section"
+            tabIndex={tab === key ? 0 : -1}
+            onClick={() => selectTab(key)}
+            onKeyDown={(e) => {
+              const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+              if (!step) return
+              const next = keys[(i + step + keys.length) % keys.length]
+              selectTab(next)
+              document.getElementById(`tab-${next}`)?.focus()
+            }}
+            className={cn('-mb-px flex items-center gap-1.5 border-b-2 pb-2.5 text-sm font-medium transition-colors', tab === key ? 'border-blue-600 text-gray-900' : 'border-transparent text-gray-600 hover:text-gray-900')}
+          >
+            {TABS[key]}
+            <span className="text-xs font-normal tabular-nums text-gray-500">{count[key]}</span>
+          </button>
+        ))}
       </div>
 
-      {/* ── Main grid ───────────────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-
-        {/* Left column: milestones + progress logs + AI + scheduler */}
-        <div className="lg:col-span-2 flex flex-col gap-6">
-
-          {/* Milestone Board */}
-          <MilestoneBoard
-            projectId={project.id}
-            initialMilestones={initialMilestones}
-            initialTasks={tasks}
-            members={membersForBoard}
-            isLeader={isLeader}
-            onTaskClick={handleTaskClick}
+      <div key={tab} id="project-section" role="tabpanel" aria-labelledby={`tab-${tab}`} className="fade-in">
+        {tab === 'work' && (
+          <TaskBoard
+            projectId={project.id} me={me} isLeader={isLeader} people={people} assignable={assignable}
+            milestones={milestones} setMilestones={setMilestones} tasks={tasks} setTasks={setTasks} subtasks={subtasks}
+            onOpenTask={openTask}
           />
-
-          {/* Progress Logs */}
-          <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-            <div className="px-5 pt-5 pb-4 border-b border-gray-100">
-              <h2 className="font-semibold text-gray-800 text-sm">Progress Logs</h2>
-              <p className="text-xs text-gray-400 mt-0.5">Track what the team is working on.</p>
-            </div>
-            <div className="p-5">
-              <ProgressLogForm
-                projectId={project.id}
-                currentUserId={myMembership.user_id}
-                initialLogs={logs}
-              />
+        )}
+        {tab === 'updates' && (
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
+            <Updates projectId={project.id} me={me} people={people} logs={logs} setLogs={setLogs} />
+            <ActivityFeed projectId={project.id} />
+          </div>
+        )}
+        {tab === 'team' && (
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
+            <TeamList projectId={project.id} me={me} isLeader={isLeader} members={members} setMembers={setMembers} people={people} focused={focused} />
+            <div className="space-y-5">
+              {isLeader && <InviteCard projectId={project.id} projectName={project.name} />}
+              <SharingCard projectId={project.id} supervisors={supervisors} initialSupervisorId={sharedWith} />
             </div>
           </div>
-
-          {/* AI Agent — all active members */}
-          <AIQueryBox projectId={project.id} members={membersForAI} />
-
-          {/* Meeting Scheduler (leaders with 2+ members) */}
-          {isLeader && memberEmailsForScheduler.length > 1 && (
-            <MeetingScheduler
-              projectId={project.id}
-              memberEmails={memberEmailsForScheduler}
-              projectName={project.name}
-            />
-          )}
-        </div>
-
-        {/* Right sidebar */}
-        <div className="flex flex-col gap-4">
-
-          {/* Team panel */}
-          <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-            <div className="px-5 pt-4 pb-3 border-b border-gray-100 flex items-center justify-between">
-              <h2 className="font-semibold text-gray-800 text-sm">Team</h2>
-              <span className="text-xs text-gray-400">{activeMembers.length} active</span>
-            </div>
-            <div className="p-4 flex flex-col gap-0.5">
-              {members.map((m) => {
-                const isFocused = availMap[m.user_id]
-                const name = m.profile?.full_name ?? m.profile?.email ?? m.user_id
-                const isMe = m.user_id === myMembership.user_id
-                const canManage = isLeader && !isMe && m.status === 'active'
-
-                return (
-                  <div key={m.user_id} className="group flex items-center justify-between py-2 px-2 rounded-lg hover:bg-gray-50 transition">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      {/* Avatar initials */}
-                      <div className="h-7 w-7 rounded-full bg-gray-100 text-gray-500 flex items-center justify-center text-xs font-semibold shrink-0 uppercase">
-                        {(m.profile?.full_name ?? m.profile?.email ?? '?')[0]}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <p className="text-sm font-medium text-gray-900 truncate">{name}{isMe && <span className="text-gray-400"> (you)</span>}</p>
-                          {m.status === 'pending' ? (
-                            <span className="text-xs bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded font-medium">pending</span>
-                          ) : (
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full shrink-0 ${isFocused ? 'bg-green-400' : 'bg-gray-300'}`}
-                              title={isFocused ? 'Focused on this project' : 'Not currently focused here'}
-                            />
-                          )}
-                        </div>
-                        <p className="text-xs text-gray-400 capitalize">{m.role}</p>
-                      </div>
-                    </div>
-
-                    {canManage && (
-                      <div className="flex items-center gap-1 shrink-0">
-                        <ChangeRoleButton
-                          projectId={project.id}
-                          targetUserId={m.user_id}
-                          currentRole={m.role}
-                          onRoleChanged={(newRole) => handleRoleChanged(m.user_id, newRole)}
-                        />
-                        <RemoveMemberButton
-                          projectId={project.id}
-                          targetUserId={m.user_id}
-                          targetName={name}
-                          onRemoved={() => handleMemberRemoved(m.user_id)}
-                        />
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-
-            {/* Legend */}
-            <div className="px-5 pb-4 flex items-center gap-4 text-xs text-gray-400">
-              <span className="flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-green-400 inline-block" />focused</span>
-              <span className="flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-gray-300 inline-block" />away</span>
-            </div>
-          </div>
-
-          {/* Invite member (leaders only) */}
-          {isLeader && (
-            <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-              <div className="px-5 pt-4 pb-3 border-b border-gray-100">
-                <h2 className="font-semibold text-gray-800 text-sm">Invite member</h2>
-                <p className="text-xs text-gray-400 mt-0.5">FHSU accounts only.</p>
-              </div>
-              <div className="p-5">
-                <InviteMemberForm projectId={project.id} />
-              </div>
-            </div>
-          )}
-
-          {/* Activity feed */}
-          <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-            <div className="px-5 pt-4 pb-3 border-b border-gray-100">
-              <h2 className="font-semibold text-gray-800 text-sm">Activity</h2>
-            </div>
-            <div className="px-5 py-3">
-              <ActivityFeed projectId={project.id} />
-            </div>
-          </div>
-
-          {/* Teams channel feed */}
-          {project.teams_channel_id && (
-            <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-              <div className="px-5 pt-4 pb-3 border-b border-gray-100">
-                <h2 className="font-semibold text-gray-800 text-sm">Teams channel</h2>
-                <p className="text-xs text-gray-400 mt-0.5">Recent messages from Microsoft Teams.</p>
-              </div>
-              <div className="px-5 py-3">
-                <ChannelFeed channelId={project.teams_channel_id} />
-              </div>
-            </div>
-          )}
-
-          {/* Sharing settings */}
-          <SharingSettings projectId={project.id} supervisors={supervisors} />
-
-          {/* Settings + Leave */}
-          <div className="flex items-center justify-between pt-1 pb-2 px-1">
-            <Link
-              href={`/projects/${project.id}/settings`}
-              className="text-xs text-gray-400 hover:text-gray-600 transition flex items-center gap-1"
-            >
-              <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-              </svg>
-              Settings
-            </Link>
-            <LeaveProjectButton projectId={project.id} />
-          </div>
-        </div>
+        )}
       </div>
 
-      {/* Task detail slider */}
-      {selectedTask && (
-        <TaskDetailSlider
-          task={selectedTask}
-          initialSubtasks={subtasksMap[selectedTask.id] ?? selectedSubtasks}
-          members={membersForBoard}
-          onClose={() => setSelectedTask(null)}
-          onTaskUpdated={handleTaskUpdated}
-          onSubtasksUpdated={handleSubtasksUpdated}
+      {task && (
+        <TaskPanel
+          key={task.id}
+          task={task} open={taskOpen} me={me} isLeader={isLeader} milestones={milestones} assignable={assignable}
+          subtasks={subtasks.filter((s) => s.task_id === task.id)} setSubtasks={setSubtasks}
+          onClose={closeTask}
+          onSaved={(saved) => setTasks((all) => all.map((t) => (t.id === saved.id ? saved : t)))}
+          onDeleted={(id) => { closeTask(); setTasks((all) => all.filter((t) => t.id !== id)) }}
         />
       )}
+      <SidePanel open={asking} title="Ask AI about this project" onClose={() => setAsking(false)}>
+        <AskAI projectId={project.id} members={assignable} />
+      </SidePanel>
     </div>
   )
 }
