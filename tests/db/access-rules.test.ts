@@ -99,7 +99,17 @@ describe('joining projects', () => {
   })
 
   it('lets only leaders invite', async () => {
-    await expect(db.addInvite(project, member, 'x@fhsu.edu')).rejects.toThrow(/row-level security/)
+    // No "returning" here: reading the row back is refused too, which would hide an open insert.
+    await expect(db.as(member, `insert into invites (project_id, invited_email, invited_by) values ($1, 'x@fhsu.edu', $2)`, [project, member]))
+      .rejects.toThrow(/row-level security/)
+  })
+
+  it('hides invites, and their secret links, from everyone else', async () => {
+    const token = await db.addInvite(project, leader, `outsider${n}@fhsu.edu`)
+    const seenBy = (u: string) => db.as(u, `select id from invites where token = $1`, [token])
+    expect(await seenBy(member)).toEqual([])
+    expect(await seenBy(supervisor)).toEqual([])
+    expect(await seenBy(outsider)).toHaveLength(1)
   })
 })
 
@@ -146,6 +156,15 @@ describe('tasks', () => {
     expect(await setDone(member)).toHaveLength(1)
     expect(await setDone(leader)).toHaveLength(1)
     expect(await setDone(outsider)).toEqual([])
+  })
+
+  it('can be deleted by leader and creator only', async () => {
+    const remove = (u: string, task: string) => db.as(u, `delete from tasks where id = $1 returning id`, [task])
+    const task = await addTask(leader, member)
+    expect(await remove(member, task)).toEqual([])
+    expect(await remove(outsider, task)).toEqual([])
+    expect(await remove(leader, task)).toHaveLength(1)
+    expect(await remove(member, await addTask(member))).toHaveLength(1)
   })
 
   it('cannot be moved to another project or credited to someone else', async () => {
